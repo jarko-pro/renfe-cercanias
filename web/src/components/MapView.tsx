@@ -66,7 +66,9 @@ const BUS_MAX_VISIBLE = 1200;
 const BUS_COLOR = '#1e7d32';
 
 /** Última vista del mapa guardada en el dispositivo; si no hay, España entera (o la única ciudad con buses). */
-function initialView(mode: TransportMode): { center: [number, number]; zoom: number } {
+type View = { center: [number, number]; zoom: number } | { bounds: L.LatLngBoundsExpression };
+
+function initialView(mode: TransportMode): View {
   try {
     const v = JSON.parse(localStorage.getItem(VIEW_KEYS[mode]) ?? 'null');
     if (v && Number.isFinite(v.lat) && Number.isFinite(v.lon) && Number.isFinite(v.zoom)) {
@@ -76,6 +78,8 @@ function initialView(mode: TransportMode): { center: [number, number]; zoom: num
     /* sin almacenamiento o dato corrupto */
   }
   if (mode === 'bus' && BUS_FEEDS.length === 1) return { center: BUS_FEEDS[0].center, zoom: BUS_FEEDS[0].zoom };
+  // Varias ciudades: que se vean todas, también en un móvil estrecho (Barcelona se salía).
+  if (mode === 'bus') return { bounds: BUS_FEEDS.map((f) => f.center) };
   return { center: SPAIN, zoom: 6 };
 }
 
@@ -94,11 +98,28 @@ function RememberView({ storageKey }: { storageKey: string }) {
   return null;
 }
 
+/**
+ * Centro que deja el punto en la parte del mapa que se ve: en el móvil el panel tapa la parte de
+ * abajo (hasta el 58 % de la altura) y arriba está el buscador; en escritorio el panel va a la izquierda.
+ */
+function visibleCenter(map: L.Map, at: L.LatLngExpression, zoom: number): L.LatLng {
+  const target = L.latLng(at);
+  const panel = document.querySelector('.panel');
+  if (!panel) return target;
+  const { y: h } = map.getSize();
+  const offset =
+    window.innerWidth <= 640
+      ? L.point(0, h / 2 - (90 + h * 0.42) / 2)
+      : L.point(-panel.getBoundingClientRect().right / 2, 0);
+  return map.unproject(map.project(target, zoom).add(offset), zoom);
+}
+
 function FlyTo({ focus }: { focus: Props['focus'] }) {
   const map = useMap();
   useEffect(() => {
     if (!focus) return;
-    map.flyTo([focus.lat, focus.lon], Math.max(map.getZoom(), focus.zoom ?? 14), { duration: 0.8 });
+    const zoom = Math.max(map.getZoom(), focus.zoom ?? 14);
+    map.flyTo(visibleCenter(map, [focus.lat, focus.lon], zoom), zoom, { duration: 0.8 });
   }, [focus, map]);
   return null;
 }
@@ -613,7 +634,9 @@ export function MapView({ mode, stops, selectedId, favoriteIds, focus, onSelect,
 
   return (
     <div className="map-wrap">
-      <MapContainer center={view.center} zoom={view.zoom} preferCanvas zoomControl={false} className="map">
+      <MapContainer
+        {...('bounds' in view ? { bounds: view.bounds, boundsOptions: { padding: [60, 60] } } : view)}
+        preferCanvas zoomControl={false} className="map">
         <TileLayer attribution={ATTRIBUTION[mode]} url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
         {mode === 'bus' && (
           <BusLayer stops={stops} selectedId={selectedId} favoriteIds={favoriteIds} onSelect={onSelect} />

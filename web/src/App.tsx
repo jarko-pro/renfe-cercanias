@@ -61,7 +61,7 @@ export function App() {
   useEffect(() => {
     if (busFocus && buses.length > 0 && !followed) setBusFocus(null);
   }, [busFocus, buses, followed]);
-  const [focus, setFocus] = useState<{ lat: number; lon: number; key: number } | null>(null);
+  const [focus, setFocus] = useState<{ lat: number; lon: number; key: number; zoom?: number } | null>(null);
   const favorites = useFavorites();
   // Tren que se sigue en el mapa (solo uno, y solo mientras el panel de su estación está abierto).
   const [tracked, setTracked] = useState<{ tripId: string; line: Line } | null>(null);
@@ -188,7 +188,8 @@ export function App() {
       track('parada-bus', { parada: `${s.code} ${s.name}`, red: s.feed, desde: from ?? (fly ? 'buscador' : 'mapa') });
     }
     setSelectedBus(s);
-    if (fly) setFocus({ lat: s.lat, lon: s.lon, key: Date.now() });
+    // Más cerca que en trenes: en Madrid o Barcelona, a zoom 14 hay tantas paradas que solo se ve la burbuja.
+    if (fly) setFocus({ lat: s.lat, lon: s.lon, key: Date.now(), zoom: 16 });
   };
 
   // Entrando por la página de una estación (/estacion/atocha/), se abre su panel.
