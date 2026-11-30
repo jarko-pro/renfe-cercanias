@@ -464,6 +464,21 @@ function cityIcon(city: string) {
   });
 }
 
+const HALO_PANE = 'bus-halo';
+
+/**
+ * Capa del halo de las paradas de bus, debajo de los puntos. La transparencia es de la capa entera y
+ * no de cada círculo: así, donde se solapan varios halos no se forma una mancha oscura. Se crea una
+ * vez y se queda: con <Pane>, cada desmontaje (alejar, cambiar a trenes) dejaría un lienzo huérfano.
+ */
+function ensureHaloPane(map: L.Map) {
+  if (map.getPane(HALO_PANE)) return;
+  const { style } = map.createPane(HALO_PANE);
+  style.zIndex = '395';
+  style.opacity = '0.3';
+  style.pointerEvents = 'none';
+}
+
 /**
  * Paradas de autobús. Alejado, una burbuja por ciudad (miles de paradas en España no se
  * distinguirían); de cerca, solo las paradas de la zona visible.
@@ -480,6 +495,7 @@ function BusLayer({
   onSelect: (stop: MapStop) => void;
 }) {
   const map = useMap();
+  ensureHaloPane(map);
   const read = () => ({ zoom: map.getZoom(), bounds: map.getBounds().pad(0.25) });
   const [view, setView] = useState(read);
   useMapEvents({ moveend: () => setView(read()) });
@@ -518,19 +534,31 @@ function BusLayer({
       </>
     );
   }
-  const radius = view.zoom >= 15 ? 6 : view.zoom >= 14 ? 5 : 4;
+  const base = view.zoom >= 16 ? 8 : view.zoom >= 15 ? 7 : view.zoom >= 14 ? 6 : 5;
+  const halo = view.zoom >= 15 ? 6 : view.zoom >= 14 ? 4 : 3;
+  const radiusOf = (s: MapStop) => (s.id === selectedId ? 12 : favoriteIds.includes(s.id) ? base + 2 : base);
   return (
     <>
+      {visible.map((s) => (
+        <CircleMarker
+          key={`halo-${s.id}`}
+          pane={HALO_PANE}
+          center={[s.lat, s.lon]}
+          radius={radiusOf(s) + halo}
+          pathOptions={{ stroke: false, fillColor: BUS_COLOR, fillOpacity: 1 }}
+          interactive={false}
+        />
+      ))}
       {visible.map((s) => {
         const selected = s.id === selectedId;
         return (
           <CircleMarker
             key={s.id}
             center={[s.lat, s.lon]}
-            radius={selected ? 10 : favoriteIds.includes(s.id) ? radius + 2 : radius}
+            radius={radiusOf(s)}
             pathOptions={{
               color: selected ? '#111' : '#fff',
-              weight: selected ? 3 : 1.5,
+              weight: selected ? 3 : 2,
               fillColor: BUS_COLOR,
               fillOpacity: 1,
             }}
