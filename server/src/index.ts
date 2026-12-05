@@ -20,7 +20,7 @@ import { getStopTimetable, getTripTimes } from './timetable.js';
 import { withPunctuality } from './punctuality.js';
 import { registerStats } from './stats.js';
 import { createHistory } from './history/index.js';
-import { buildReport, reportNetworks } from './history/report.js';
+import { ALL, buildReport, reportNetworks } from './history/report.js';
 import { dayType, lineAnomalies, type LineAnomaly } from './history/insights.js';
 import { addDays, localDate, tzOffsetMs } from './time.js';
 import { createBus, parseBusFeeds } from './bus/index.js';
@@ -299,7 +299,7 @@ app.get('/api/insights', async (_req, reply) => {
   };
 });
 
-// Página de puntualidad de un núcleo (?nucleo=10). Cambia una vez al día: se guarda ya montada.
+// Página de puntualidad de un núcleo (?nucleo=10) o de todos (sin núcleo o ?nucleo=todos). Cambia una vez al día: se guarda ya montada.
 const reportCache = new Map<string, PunctualityReport | null>();
 let reportCacheKey = '';
 app.get<{ Querystring: { nucleo?: string } }>('/api/puntualidad', async (req, reply) => {
@@ -311,10 +311,10 @@ app.get<{ Querystring: { nucleo?: string } }>('/api/puntualidad', async (req, re
     reportCacheKey = key;
   }
   const networks = reportNetworks(raw);
-  // Vale el prefijo ('10') o el nombre ('madrid'); sin él, Madrid.
-  const asked = req.query.nucleo ?? '10';
-  const network = (networks.find((n) => n.id === asked || slugify(n.name) === asked) ?? networks.find((n) => n.id === '10') ?? networks[0])?.id;
-  if (!network) return reply.code(503).send({ error: 'Aún no hay días suficientes de datos' });
+  if (!networks.length) return reply.code(503).send({ error: 'Aún no hay días suficientes de datos' });
+  // Vale el prefijo ('10') o el nombre ('madrid'); sin él (o si no existe), todos los núcleos.
+  const asked = req.query.nucleo ?? ALL;
+  const network = networks.find((n) => n.id === asked || slugify(n.name) === asked)?.id ?? ALL;
   if (!reportCache.has(network)) reportCache.set(network, buildReport(raw, network, gtfs));
   const res = reportCache.get(network);
   if (!res) return reply.code(404).send({ error: 'Núcleo sin datos' });

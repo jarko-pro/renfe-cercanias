@@ -15,18 +15,70 @@ import { BASE, MIN_DAYS, PUNCTUAL_SEC, windowParams } from './insights.js';
 
 /** Cuántos trenes y tramos se enseñan en cada lista. */
 export const TOP = 10;
+/** Id del ranking con todos los núcleos juntos. */
+export const ALL = 'todos';
 /** Una hora de una línea se enseña con al menos estos viajes medidos. */
 const MIN_HOUR_RUNS = 8;
 /** Un tramo necesita al menos estos pasos medidos para que su media sea fiable. */
-const MIN_SEGMENT_RUNS = 30;
+const MIN_SEGMENT_RUNS = 100;
+/** En el ranking de todos los núcleos, una línea necesita al menos estos viajes. */
+const MIN_ALL_LINE_RUNS = 100;
+/** Para "los que más tardan", un tren necesita al menos estos días medidos. */
+const MIN_TRAIN_DAYS = 7;
 /** Un tren solo "falla" si le ha pasado al menos estos días (uno suelto puede ser mala suerte). */
 const MIN_FAILS = 2;
 
+/**
+ * Retrasos imposibles (p. ej. -85.000 s: Renfe se equivoca de día) no cuentan.
+ * Medido en noviembre de 2026: ~2.100 de 1,7 millones de valores fuera de este rango.
+ */
+const SANE_MIN = -30 * 60;
+const SANE_MAX = 4 * 3600;
+/** En un solo tramo, ganar más de 15 min (o recuperar más de 10) es una incidencia o un dato malo. */
+const GAIN_MIN = -10 * 60;
+const GAIN_MAX = 15 * 60;
+/**
+ * Un viaje cuyos datos son todos el mismo retraso grande no cuenta: es un valor de relleno de
+ * Renfe, en una sola parada o repetido en todas (un tren que va tarde de verdad varía por el
+ * camino). Así salían los 806xx de la C9 de Madrid y los 808xx de la C6 de Asturias con +40 min
+ * todos los días. Medido en noviembre de 2026, en viajes con un solo dato: 2460 s aparece 1.251 veces y
+ * 2400 s 555 (en 6 núcleos), frente a ~28 de cualquier otro valor parecido (1200, 1260...).
+ */
+const LONE_MAX_SEC = 20 * 60;
+
+const sane = (x: string) => `${x} between ${SANE_MIN} and ${SANE_MAX}`;
+
+/**
+ * Si el último dato salta más que esto sobre el anterior, vale el anterior: hay trenes que van
+ * con 2-5 min todo el recorrido y en la última parada Renfe pone +40 (p. ej. el 20923 de la C5).
+ * Saltos así en una sola parada son raros (<0,2 %) también cuando son de verdad.
+ */
+const LAST_JUMP_MAX_SEC = 20 * 60;
+
+// Los trenes de los que Renfe no ha dado ninguna señal ningún día no cuentan: no es que fallen,
+// es que no publica datos en directo de ellos (el autobús de FEVE en León, la T1 de Cádiz, la RT1
+// de Rodalies...). Los que se cancelan todos los días sí cuentan: siguen en el horario.
+
 const WITH_FINAL = `${BASE},
-  f as (
+  f00 as (
     select r.*,
-      (select d from unnest(r.delays) with ordinality as x(d, i) where d is not null order by i desc limit 1) as fin
+      (select array_agg(d order by i desc) from (
+        select d, i from unnest(r.delays) with ordinality as x(d, i) where ${sane('d')} order by i desc limit 2
+      ) as t) as last2,
+      (select count(*) from unnest(r.delays) as d where ${sane('d')}) as n_ok,
+      (select min(d) = max(d) from unnest(r.delays) as d where ${sane('d')}) as flat,
+      count(*) filter (where r.status <> 'no_data') over (partition by r.network, r.train) as seen
     from r
+  ),
+  f as (
+    select f00.*,
+      case
+        when flat and last2[1] >= ${LONE_MAX_SEC} then null
+        when n_ok >= 2 and last2[1] - last2[2] > ${LAST_JUMP_MAX_SEC} then last2[2]
+        else last2[1]
+      end as fin
+    from f00
+    where seen > 0
   )`;
 
 const Q_RANGE = `${BASE}
@@ -56,7 +108,6 @@ const Q_HOURS = `${WITH_FINAL}
 const Q_TRAINS = `${WITH_FINAL}
   select network, train,
     count(*)::int as days,
-    count(*) filter (where status = 'ok')::int as ran,
     count(*) filter (where status = 'cancelled')::int as cancelled,
     count(*) filter (where status = 'no_data')::int as no_data,
     count(*) filter (where status = 'ok' and fin is not null)::int as measured,
@@ -69,16 +120,20 @@ const Q_TRAINS = `${WITH_FINAL}
   from f group by network, train
   having count(*) >= ${MIN_DAYS}`;
 
-const Q_SEGMENTS = `${BASE}
-  select r.network, r.stops[i] as a, r.stops[i + 1] as b,
+const Q_SEGMENTS = `${WITH_FINAL},
+  g as (
+    select f.network, f.line, f.service_date, f.stops[i] as a, f.stops[i + 1] as b, f.delays[i + 1] - f.delays[i] as gain
+    from f cross join lateral generate_subscripts(f.stops, 1) as i
+    where f.status = 'ok' and i < array_length(f.stops, 1)
+      and ${sane('f.delays[i]')} and ${sane('f.delays[i + 1]')}
+  )
+  select network, a, b,
     count(*)::int as runs,
-    round(avg(r.delays[i + 1] - r.delays[i]))::int as gain,
-    array_agg(distinct r.line) as lines
-  from r cross join lateral generate_subscripts(r.stops, 1) as i
-  where r.status = 'ok' and i < array_length(r.stops, 1)
-    and r.delays[i] is not null and r.delays[i + 1] is not null
-  group by r.network, r.stops[i], r.stops[i + 1]
-  having count(*) >= ${MIN_SEGMENT_RUNS} and count(distinct r.service_date) >= ${MIN_DAYS}`;
+    round(avg(gain))::int as gain,
+    array_agg(distinct line) as lines
+  from g where gain between ${GAIN_MIN} and ${GAIN_MAX}
+  group by network, a, b
+  having count(*) >= ${MIN_SEGMENT_RUNS} and count(distinct service_date) >= ${MIN_DAYS}`;
 
 interface RawTrain {
   train: string;
@@ -87,7 +142,6 @@ interface RawTrain {
   firstStop: string;
   lastStop: string;
   days: number;
-  ran: number;
   measured: number;
   punctual: number;
   medianDelaySec: number;
@@ -95,18 +149,28 @@ interface RawTrain {
   noData: number;
 }
 
+interface RawLine {
+  line: string;
+  runs: number;
+  punctualShare: number;
+  medianDelaySec: number;
+  failShare: number;
+  hours: { hour: number; runs: number; medianDelaySec: number; punctualShare: number }[];
+}
+
+interface RawSegment {
+  a: string;
+  b: string;
+  lines: string[];
+  runs: number;
+  avgGainSec: number;
+}
+
 interface RawNetwork {
-  lines: {
-    line: string;
-    runs: number;
-    punctualShare: number;
-    medianDelaySec: number;
-    failShare: number;
-    hours: { hour: number; runs: number; medianDelaySec: number; punctualShare: number }[];
-  }[];
+  lines: RawLine[];
   slowest: RawTrain[];
   failing: RawTrain[];
-  segments: { a: string; b: string; lines: string[]; runs: number; avgGainSec: number }[];
+  segments: RawSegment[];
 }
 
 /** Lo calculado en la base de datos, sin nombres (esos salen del GTFS al responder). */
@@ -118,32 +182,48 @@ export interface RawReport {
   networks: Map<string, RawNetwork>;
 }
 
+const byLineRank = (a: RawLine, b: RawLine) => a.punctualShare - b.punctualShare || b.medianDelaySec - a.medianDelaySec;
+const bySlowest = (a: RawTrain, b: RawTrain) =>
+  b.medianDelaySec - a.medianDelaySec || a.punctual / a.measured - b.punctual / b.measured;
+const fails = (t: RawTrain) => t.cancelled + t.noData;
+const byFailing = (a: RawTrain, b: RawTrain) => fails(b) / b.days - fails(a) / a.days || fails(b) - fails(a);
+const bySegment = (a: RawSegment, b: RawSegment) => b.avgGainSec - a.avgGainSec;
+
 export async function loadReport(db: Db, today: string, nowMs = Date.now()): Promise<RawReport> {
   const params = windowParams(today);
-  const [range, lines, hours, trains, segments] = await Promise.all([
-    db.query<{ days: number; first: string | null; last: string | null }>(Q_RANGE, params),
-    db.query<{ network: string; line: string; runs: number; measured: number; punctual: number; median: number | null; fails: number }>(
-      Q_LINES,
-      params,
-    ),
-    db.query<{ network: string; line: string; hour: number; runs: number; median: number; punctual: number }>(Q_HOURS, params),
-    db.query<{
-      network: string;
-      train: string;
-      days: number;
-      ran: number;
-      cancelled: number;
-      no_data: number;
-      measured: number;
-      punctual: number;
-      median: number | null;
-      line: string;
-      dep_time: number;
-      first_stop: string;
-      last_stop: string;
-    }>(Q_TRAINS, params),
-    db.query<{ network: string; a: string; b: string; runs: number; gain: number; lines: string[] }>(Q_SEGMENTS, params),
-  ]);
+  // Una consulta detrás de otra: juntas pesan demasiado para el plan gratuito de la base de datos.
+  const range = await db.query<{ days: number; first: string | null; last: string | null }>(Q_RANGE, params);
+  const lines = await db.query<{
+    network: string;
+    line: string;
+    runs: number;
+    measured: number;
+    punctual: number;
+    median: number | null;
+    fails: number;
+  }>(Q_LINES, params);
+  const hours = await db.query<{ network: string; line: string; hour: number; runs: number; median: number; punctual: number }>(
+    Q_HOURS,
+    params,
+  );
+  const trains = await db.query<{
+    network: string;
+    train: string;
+    days: number;
+    cancelled: number;
+    no_data: number;
+    measured: number;
+    punctual: number;
+    median: number | null;
+    line: string;
+    dep_time: number;
+    first_stop: string;
+    last_stop: string;
+  }>(Q_TRAINS, params);
+  const segments = await db.query<{ network: string; a: string; b: string; runs: number; gain: number; lines: string[] }>(
+    Q_SEGMENTS,
+    params,
+  );
 
   const networks = new Map<string, RawNetwork>();
   const net = (id: string) => {
@@ -152,7 +232,7 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
     return n;
   };
 
-  const hoursOf = new Map<string, RawNetwork['lines'][number]['hours']>();
+  const hoursOf = new Map<string, RawLine['hours']>();
   for (const h of hours.rows) {
     const k = `${h.network}|${h.line}`;
     const list = hoursOf.get(k) ?? [];
@@ -170,8 +250,7 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
       hours: (hoursOf.get(`${l.network}|${l.line}`) ?? []).sort((a, b) => a.hour - b.hour),
     });
   }
-  for (const n of networks.values())
-    n.lines.sort((a, b) => a.punctualShare - b.punctualShare || b.medianDelaySec - a.medianDelaySec);
+  for (const n of networks.values()) n.lines.sort(byLineRank);
 
   const byNetwork = new Map<string, RawTrain[]>();
   for (const t of trains.rows) {
@@ -183,7 +262,6 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
       firstStop: t.first_stop,
       lastStop: t.last_stop,
       days: t.days,
-      ran: t.ran,
       measured: t.measured,
       punctual: t.punctual,
       medianDelaySec: t.median ?? 0,
@@ -195,24 +273,23 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
   for (const [id, list] of byNetwork) {
     const n = net(id);
     n.slowest = list
-      .filter((t) => t.measured >= MIN_DAYS && t.medianDelaySec > 0)
-      .sort((a, b) => b.medianDelaySec - a.medianDelaySec || a.punctual / a.measured - b.punctual / b.measured)
+      .filter((t) => t.measured >= MIN_TRAIN_DAYS && t.medianDelaySec > 0)
+      .sort(bySlowest)
       .slice(0, TOP);
-    const fails = (t: RawTrain) => t.cancelled + t.noData;
     n.failing = list
       .filter((t) => fails(t) >= MIN_FAILS)
-      .sort((a, b) => fails(b) / b.days - fails(a) / a.days || fails(b) - fails(a))
+      .sort(byFailing)
       .slice(0, TOP);
   }
 
-  const segs = new Map<string, RawNetwork['segments']>();
+  const segs = new Map<string, RawSegment[]>();
   for (const s of segments.rows) {
     if (s.gain <= 0) continue;
     const list = segs.get(s.network) ?? [];
     list.push({ a: s.a, b: s.b, lines: [...s.lines].sort(), runs: s.runs, avgGainSec: s.gain });
     segs.set(s.network, list);
   }
-  for (const [id, list] of segs) net(id).segments = list.sort((a, b) => b.avgGainSec - a.avgGainSec).slice(0, TOP);
+  for (const [id, list] of segs) net(id).segments = list.sort(bySegment).slice(0, TOP);
 
   const r = range.rows[0];
   return { loadedAt: nowMs, days: r?.days ?? 0, from: r?.first ?? '', to: r?.last ?? '', networks };
@@ -228,19 +305,30 @@ export function reportNetworks(raw: RawReport): { id: string; name: string }[] {
     .sort((a, b) => a.name.localeCompare(b.name, 'es'));
 }
 
-/** El informe de un núcleo con los nombres de estaciones y los colores de línea del GTFS actual. */
+/**
+ * El informe de un núcleo (o de todos juntos con `ALL`) con los nombres de estaciones y los
+ * colores de línea del GTFS actual.
+ */
 export function buildReport(raw: RawReport, network: string, data: GtfsData): PunctualityReport | null {
-  const n = raw.networks.get(network);
-  if (!n || !n.lines.length) return null;
+  const all = network === ALL;
+  const ids = all ? reportNetworks(raw).map((n) => n.id) : [network];
+  const nets = ids.flatMap((id) => {
+    const n = raw.networks.get(id);
+    return n && n.lines.length ? [{ id, n }] : [];
+  });
+  if (!nets.length) return null;
 
+  // Colores de cada línea, por núcleo (la C1 de Madrid y la de Valencia son distintas).
   const linesByName = new Map<string, Line>();
-  for (const [routeId, line] of data.lines) if (routeId.startsWith(network)) linesByName.set(line.name, line);
-  const lineOf = (name: string): Line => linesByName.get(name) ?? { ...GREY, name: name || '?' };
+  for (const [routeId, line] of data.lines) linesByName.set(`${routeId.slice(0, 2)}|${line.name}`, line);
+  const lineOf = (id: string, name: string): Line => linesByName.get(`${id}|${name}`) ?? { ...GREY, name: name || '?' };
   const stopName = (id: string) => data.stops.get(id)?.name ?? id;
+  const tag = (id: string) => (all ? { network: networkName(id) } : {});
 
-  const train = (t: RawTrain): PunctualityTrain => ({
+  const train = (id: string, t: RawTrain): PunctualityTrain => ({
     trainNumber: t.train,
-    line: lineOf(t.line),
+    ...tag(id),
+    line: lineOf(id, t.line),
     depTime: t.depTime,
     from: stopName(t.firstStop),
     to: stopName(t.lastStop),
@@ -252,22 +340,39 @@ export function buildReport(raw: RawReport, network: string, data: GtfsData): Pu
     noData: t.noData,
   });
 
+  // Cada lista ya viene ordenada y recortada por núcleo: el top de todos sale de juntarlas.
+  const merge = <T>(pick: (n: RawNetwork) => T[], cmp: (a: T, b: T) => number, keep: (t: T) => boolean = () => true) =>
+    nets
+      .flatMap(({ id, n }) => pick(n).filter(keep).map((item) => ({ id, item })))
+      .sort((a, b) => cmp(a.item, b.item));
+
   return {
-    network,
-    networkName: networkName(network),
+    network: all ? ALL : network,
+    networkName: all ? 'Todos los núcleos' : networkName(network),
     networks: reportNetworks(raw),
     days: raw.days,
     from: raw.from,
     to: raw.to,
-    lines: n.lines.map(({ line, ...rest }) => ({ line: lineOf(line), ...rest })),
-    slowest: n.slowest.map(train),
-    failing: n.failing.map(train),
-    segments: n.segments.map((s) => ({
-      from: stopName(s.a),
-      to: stopName(s.b),
-      lines: s.lines.map(lineOf),
-      runs: s.runs,
-      avgGainSec: s.avgGainSec,
-    })),
+    lines: merge(
+      (n) => n.lines,
+      byLineRank,
+      (l) => !all || l.runs >= MIN_ALL_LINE_RUNS,
+    ).map(({ id, item: { line, ...rest } }) => ({ line: lineOf(id, line), ...tag(id), ...rest })),
+    slowest: merge((n) => n.slowest, bySlowest)
+      .slice(0, TOP)
+      .map(({ id, item }) => train(id, item)),
+    failing: merge((n) => n.failing, byFailing)
+      .slice(0, TOP)
+      .map(({ id, item }) => train(id, item)),
+    segments: merge((n) => n.segments, bySegment)
+      .slice(0, TOP)
+      .map(({ id, item: s }) => ({
+        ...tag(id),
+        from: stopName(s.a),
+        to: stopName(s.b),
+        lines: s.lines.map((l) => lineOf(id, l)),
+        runs: s.runs,
+        avgGainSec: s.avgGainSec,
+      })),
   };
 }

@@ -275,7 +275,7 @@ export interface TripTimes {
  * Puntual = menos de 3 min de retraso.
  */
 export interface PunctualityReport {
-  /** Prefijo del núcleo ('10' = Madrid). */
+  /** Prefijo del núcleo ('10' = Madrid) o 'todos' (ranking de todos los núcleos juntos). */
   network: string;
   networkName: string;
   /** Núcleos con datos, para el selector. */
@@ -296,6 +296,8 @@ export interface PunctualityReport {
 
 export interface PunctualityLine {
   line: Line;
+  /** Nombre del núcleo (solo en el ranking de todos los núcleos). */
+  network?: string;
   runs: number;
   /** Proporción (0-1) de trenes que llegan con menos de 3 min. */
   punctualShare: number;
@@ -308,6 +310,8 @@ export interface PunctualityLine {
 
 export interface PunctualityTrain {
   trainNumber: string;
+  /** Nombre del núcleo (solo en el ranking de todos los núcleos). */
+  network?: string;
   line: Line;
   /** Salida del origen, en segundos desde el inicio del día de servicio. */
   depTime: number;
@@ -323,6 +327,8 @@ export interface PunctualityTrain {
 }
 
 export interface PunctualitySegment {
+  /** Nombre del núcleo (solo en el ranking de todos los núcleos). */
+  network?: string;
   from: string;
   to: string;
   lines: Line[];

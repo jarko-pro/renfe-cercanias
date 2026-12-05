@@ -45,9 +45,19 @@ beforeAll(async () => {
     runs.push(run(d, '19805', { line: 'C5', dep_time: 18 * 3600, stops: ['S4', 'S5'], delays: [0, 60] }));
     // Otro núcleo.
     runs.push(run(d, '25001', { network: '40', line: 'C3', delays: [0, 0, 0] }));
+    // Murcia/Alicante: datos de relleno y valores imposibles.
+    const c2 = { network: '41', line: 'C2' };
+    // 84900: siempre +40 min, en una sola parada o en todas: relleno, no cuenta como medido.
+    runs.push(run(d, '84900', { ...c2, delays: i % 2 ? [null, 2460, null] : [2400, 2400, 2400] }));
+    // 84901: 1-2 min y en la última parada +42: vale el dato anterior (2 min).
+    runs.push(run(d, '84901', { ...c2, delays: [60, 120, 2520] }));
+    // 84902: un valor imposible (Renfe se equivoca de día) no cuenta.
+    runs.push(run(d, '84902', { ...c2, delays: [-90000, 60, 90] }));
   });
   // Huelga: no cuenta.
   runs.push(run('2026-11-17', '19801', { delays: [3600, 3600, 3600] }));
+  // 19809: nunca dio señal ningún día (Renfe no publica datos de él): no cuenta en nada.
+  DAYS.forEach((d) => runs.push(run(d, '19809', { status: 'no_data', delays: [null, null, null] })));
   // 19807: con un solo fallo no entra en "los que más fallan" (y con 1 día, en ninguna lista).
   runs.push(run('2026-11-16', '19807', { status: 'cancelled', delays: [null, null, null] }));
   await insertRuns(db, runs);
@@ -60,7 +70,17 @@ describe('loadReport', () => {
     expect(raw.days).toBe(8);
     expect(raw.from).toBe('2026-11-16');
     expect(raw.to).toBe('2026-11-26');
-    expect([...raw.networks.keys()].sort()).toEqual(['10', '40']);
+    expect([...raw.networks.keys()].sort()).toEqual(['10', '40', '41']);
+  });
+
+  it('no cuenta los datos de relleno ni los imposibles', () => {
+    const n = raw.networks.get('41')!;
+    // 24 viajes, 16 medidos (sin el 84900): 2 min y 1,5 min, todos puntuales.
+    expect(n.lines).toMatchObject([{ line: 'C2', runs: 24, punctualShare: 1, medianDelaySec: 105 }]);
+    expect(n.slowest.map((t) => [t.train, t.medianDelaySec, t.measured])).toEqual([
+      ['84901', 120, 8],
+      ['84902', 90, 8],
+    ]);
   });
 
   it('ordena las líneas de peor a mejor por trenes puntuales al llegar', () => {
@@ -112,15 +132,17 @@ describe('loadReport: tramos', () => {
     await migrate(db2 as unknown as Db);
     const runs: TrainRun[] = [];
     DAYS.forEach((d) => {
-      for (let k = 0; k < 4; k++) {
-        runs.push(run(d, `1990${k}`, { line: k % 2 ? 'C3' : 'C4', delays: [0, 120, 150] }));
+      for (let k = 0; k < 13; k++) {
+        runs.push(run(d, `199${String(k).padStart(2, '0')}`, { line: k % 2 ? 'C3' : 'C4', delays: [0, 120, 150] }));
       }
+      // Un salto de 25 min en un tramo es una incidencia: no cuenta para la media de ese tramo.
+      runs.push(run(d, '19950', { line: 'C4', delays: [0, 1500, 1530] }));
     });
     await insertRuns(db2 as unknown as Db, runs);
     const r = await loadReport(db2 as unknown as Db, '20261130', 1);
     expect(r.networks.get('10')!.segments).toEqual([
-      { a: 'S1', b: 'S2', lines: ['C3', 'C4'], runs: 32, avgGainSec: 120 },
-      { a: 'S2', b: 'S3', lines: ['C3', 'C4'], runs: 32, avgGainSec: 30 },
+      { a: 'S1', b: 'S2', lines: ['C3', 'C4'], runs: 104, avgGainSec: 120 },
+      { a: 'S2', b: 'S3', lines: ['C3', 'C4'], runs: 112, avgGainSec: 30 },
     ]);
     await db2.close();
   });
@@ -142,11 +164,30 @@ describe('buildReport', () => {
     expect(rep.networkName).toBe('Madrid');
     expect(rep.networks).toEqual([
       { id: '10', name: 'Madrid' },
+      { id: '41', name: 'Murcia/Alicante' },
       { id: '40', name: 'Valencia' },
     ]);
     expect(rep.lines[0].line.color).toBe('75B6E0');
     expect(rep.lines[1].line).toMatchObject({ name: 'C5', color: '7A7A7A' }); // sin color en el GTFS
     expect(rep.slowest[0]).toMatchObject({ trainNumber: '19799', from: 'Atocha', to: 'Príncipe Pío', punctualDays: 1, ran: 8 });
+    expect(rep.slowest[0].network).toBeUndefined();
     expect(buildReport(raw, '99', data)).toBeNull();
+  });
+
+  it('junta todos los núcleos, con el nombre de cada uno', () => {
+    const data = { lines: new Map(), stops: new Map() } as unknown as GtfsData;
+    const rep = buildReport(raw, 'todos', data)!;
+    expect(rep.network).toBe('todos');
+    expect(rep.networkName).toBe('Todos los núcleos');
+    // Las líneas con pocos viajes (aquí todas) no entran en el ranking de todos.
+    expect(rep.lines).toEqual([]);
+    expect(rep.slowest.map((t) => [t.trainNumber, t.network])).toEqual([
+      ['19799', 'Madrid'],
+      ['84901', 'Murcia/Alicante'],
+      ['84902', 'Murcia/Alicante'],
+      ['19805', 'Madrid'],
+      ['19801', 'Madrid'],
+    ]);
+    expect(rep.failing.map((t) => [t.trainNumber, t.network])).toEqual([['19803', 'Madrid']]);
   });
 });

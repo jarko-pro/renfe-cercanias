@@ -1,11 +1,14 @@
 import { slugify, type PunctualityLine, type PunctualityReport, type PunctualityTrain } from '@renfe/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, fetchPunctuality, isAbort } from '../lib/api';
 import { track } from '../lib/analytics';
 import { delayClass } from '../lib/text';
 import { LineChip } from './LineChip';
 
-const NETWORK_KEY = 'renfe:puntualidad:v1';
+/** Ranking de todos los núcleos juntos: lo que se ve al abrir la página. */
+const ALL = 'todos';
+/** En el ranking de todos, las líneas que se ven antes de pulsar "Ver todas". */
+const ALL_LINES_SHOWN = 10;
 
 const minutes = (sec: number) => Math.max(0, Math.round(sec / 60));
 const pct = (share: number) => `${Math.round(share * 100)} %`;
@@ -19,16 +22,8 @@ const clock = (sec: number) => {
 /** "+6 min", "en hora" (menos de 1 min). */
 const late = (sec: number) => (minutes(sec) ? `+${minutes(sec)} min` : 'en hora');
 
-/** Núcleo pedido: el de la URL (?nucleo=madrid) o el último que se miró. */
-function initialNetwork(): string | undefined {
-  const fromUrl = new URLSearchParams(location.search).get('nucleo');
-  if (fromUrl) return fromUrl;
-  try {
-    return localStorage.getItem(NETWORK_KEY) ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
+/** Núcleo de la URL (?nucleo=madrid); sin él, todos. */
+const initialNetwork = () => new URLSearchParams(location.search).get('nucleo') ?? ALL;
 
 /** Página pública /puntualidad/: rankings de un núcleo con los datos de los últimos días. */
 export function PunctualityPage() {
@@ -42,7 +37,10 @@ export function PunctualityPage() {
     fetchPunctuality(network, ctrl.signal)
       .then((r) => {
         setReport(r);
-        document.title = `Puntualidad de Cercanías ${r.networkName}: líneas y trenes que más se retrasan`;
+        document.title =
+          r.network === ALL
+            ? 'Puntualidad de Cercanías: líneas y trenes que más se retrasan'
+            : `Puntualidad de Cercanías ${r.networkName}: líneas y trenes que más se retrasan`;
         track('puntualidad', { nucleo: r.networkName });
       })
       .catch((e) => {
@@ -57,14 +55,9 @@ export function PunctualityPage() {
   }, [network]);
 
   const choose = (id: string) => {
-    const name = report?.networks.find((n) => n.id === id)?.name ?? id;
-    const slug = slugify(name);
-    try {
-      localStorage.setItem(NETWORK_KEY, slug);
-    } catch {
-      /* sin almacenamiento: no pasa nada */
-    }
-    history.replaceState(null, '', `${location.pathname}?nucleo=${slug}`);
+    const name = report?.networks.find((n) => n.id === id)?.name;
+    const slug = name ? slugify(name) : ALL;
+    history.replaceState(null, '', slug === ALL ? location.pathname : `${location.pathname}?nucleo=${slug}`);
     setNetwork(slug);
   };
 
@@ -81,6 +74,7 @@ export function PunctualityPage() {
             <label className="pp-network">
               <span>Núcleo</span>
               <select value={report.network} onChange={(e) => choose(e.target.value)}>
+                <option value={ALL}>Todos</option>
                 {report.networks.map((n) => (
                   <option key={n.id} value={n.id}>
                     {n.name}
@@ -100,8 +94,9 @@ export function PunctualityPage() {
         {report && <Report report={report} />}
 
         <p className="pp-foot">
-          Calculado a partir de los datos abiertos en tiempo real de Renfe, que esta web guarda cada día. No es una
-          estadística oficial de Renfe. <a href="/privacidad.html">Privacidad</a>
+          Calculado a partir de los datos abiertos en tiempo real de Renfe, que esta web guarda cada día. No cuentan
+          los datos imposibles ni los de relleno (Renfe da a veces el mismo +40 min a un tren en todas sus paradas). No
+          es una estadística oficial de Renfe. <a href="/privacidad.html">Privacidad</a>
         </p>
       </div>
     </div>
@@ -109,6 +104,9 @@ export function PunctualityPage() {
 }
 
 function Report({ report }: { report: PunctualityReport }) {
+  const all = report.network === ALL;
+  const [showAll, setShowAll] = useState(false);
+  const lines = all && !showAll ? report.lines.slice(0, ALL_LINES_SHOWN) : report.lines;
   // Todas las líneas comparten la misma tira de horas, para poder compararlas en vertical.
   const hours = report.lines.flatMap((l) => l.hours.map((h) => h.hour));
   const first = Math.min(...hours);
@@ -120,12 +118,12 @@ function Report({ report }: { report: PunctualityReport }) {
       <section className="pp-section">
         <h2>Líneas</h2>
         <p className="pp-hint">
-          De peor a mejor. Cada cuadradito es una hora de salida, del verde al rojo según cuánto suelen llegar tarde
-          los trenes que salen a esa hora.
+          De peor a mejor{all ? ', las de todos los núcleos juntas' : ''}. Cada cuadradito es una hora de salida, del
+          verde al rojo según cuánto suelen llegar tarde los trenes que salen a esa hora.
         </p>
         <ul className="pp-lines">
-          {report.lines.map((l) => (
-            <LineRow key={l.line.name} line={l} range={range} />
+          {lines.map((l) => (
+            <LineRow key={`${l.network ?? ''}|${l.line.name}`} line={l} range={range} />
           ))}
         </ul>
         {range.length > 0 && (
@@ -133,6 +131,11 @@ function Report({ report }: { report: PunctualityReport }) {
             <span>{first} h</span>
             <span>{last} h</span>
           </div>
+        )}
+        {lines.length < report.lines.length && (
+          <button type="button" className="pp-more" onClick={() => setShowAll(true)}>
+            Ver las {report.lines.length} líneas
+          </button>
         )}
       </section>
 
@@ -142,7 +145,7 @@ function Report({ report }: { report: PunctualityReport }) {
         {report.slowest.length ? (
           <ol className="pp-trains">
             {report.slowest.map((t) => (
-              <TrainRow key={t.trainNumber} train={t}>
+              <TrainRow key={`${t.network ?? ''}|${t.trainNumber}`} train={t}>
                 <span className={`badge live ${delayClass(minutes(t.medianDelaySec))}`}>
                   <span className="dot" />
                   {late(t.medianDelaySec)}
@@ -166,7 +169,7 @@ function Report({ report }: { report: PunctualityReport }) {
         {report.failing.length ? (
           <ol className="pp-trains">
             {report.failing.map((t) => (
-              <TrainRow key={t.trainNumber} train={t}>
+              <TrainRow key={`${t.network ?? ''}|${t.trainNumber}`} train={t}>
                 <span className="badge unconfirmed">
                   {t.cancelled + t.noData} de {t.days} días
                 </span>
@@ -189,12 +192,13 @@ function Report({ report }: { report: PunctualityReport }) {
         {report.segments.length ? (
           <ol className="pp-trains">
             {report.segments.map((s) => (
-              <li key={`${s.from}|${s.to}`} className="pp-train">
+              <li key={`${s.network ?? ''}|${s.from}|${s.to}`} className="pp-train">
                 <div className="pp-train-main">
                   <span className="pp-chips">
                     {s.lines.map((l) => (
                       <LineChip key={l.name} line={l} small />
                     ))}
+                    {s.network && <NetworkTag name={s.network} />}
                   </span>
                   <span className="pp-route">
                     {s.from} → {s.to}
@@ -226,6 +230,7 @@ function LineRow({ line: l, range }: { line: PunctualityLine; range: number[] })
     <li className="pp-line">
       <div className="pp-line-head">
         <LineChip line={l.line} />
+        {l.network && <NetworkTag name={l.network} />}
         <div className="pp-bar" title={`${pct(l.punctualShare)} de ${l.runs} trenes llegan puntuales`}>
           <span className={`pp-bar-fill ${cls}`} style={{ width: `${Math.max(2, l.punctualShare * 100)}%` }} />
         </div>
@@ -262,12 +267,18 @@ function LineRow({ line: l, range }: { line: PunctualityLine; range: number[] })
   );
 }
 
-function TrainRow({ train: t, children }: { train: PunctualityTrain; children: React.ReactNode }) {
+/** Núcleo de una fila en el ranking de todos ("Rodalies" en vez del nombre largo). */
+function NetworkTag({ name }: { name: string }) {
+  return <span className="pp-net">{name === 'Rodalies de Catalunya' ? 'Rodalies' : name}</span>;
+}
+
+function TrainRow({ train: t, children }: { train: PunctualityTrain; children: ReactNode }) {
   return (
     <li className="pp-train">
       <div className="pp-train-main">
         <span className="pp-chips">
           <LineChip line={t.line} small />
+          {t.network && <NetworkTag name={t.network} />}
           <span className="pp-number">
             {clock(t.depTime)} · tren {t.trainNumber}
           </span>
