@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import cors from '@fastify/cors';
-import type { ArrivalsResponse, HealthResponse, Stop, StopTimetable, TrainMatch, TripShape, TripTimes } from '@renfe/shared';
+import { slugify } from '@renfe/shared';
+import type { ArrivalsResponse, HealthResponse, PunctualityReport, Stop, StopTimetable, TrainMatch, TripShape, TripTimes } from '@renfe/shared';
 import Fastify from 'fastify';
 import { alertsForStop } from './alerts.js';
 import { getArrivals, leftOrigin } from './arrivals.js';
@@ -19,6 +20,7 @@ import { getStopTimetable, getTripTimes } from './timetable.js';
 import { withPunctuality } from './punctuality.js';
 import { registerStats } from './stats.js';
 import { createHistory } from './history/index.js';
+import { buildReport, reportNetworks } from './history/report.js';
 import { dayType, lineAnomalies, type LineAnomaly } from './history/insights.js';
 import { addDays, localDate, tzOffsetMs } from './time.js';
 import { createBus, parseBusFeeds } from './bus/index.js';
@@ -295,6 +297,29 @@ app.get('/api/insights', async (_req, reply) => {
     hour: localHour(now),
     anomalies: currentAnomalies(),
   };
+});
+
+// Página de puntualidad de un núcleo (?nucleo=10). Cambia una vez al día: se guarda ya montada.
+const reportCache = new Map<string, PunctualityReport | null>();
+let reportCacheKey = '';
+app.get<{ Querystring: { nucleo?: string } }>('/api/puntualidad', async (req, reply) => {
+  const raw = history.report();
+  if (!gtfs || !raw) return reply.code(503).send({ error: 'Calculando la puntualidad, prueba en unos minutos' });
+  const key = `${raw.loadedAt}|${gtfs.loadedAt}`;
+  if (key !== reportCacheKey) {
+    reportCache.clear();
+    reportCacheKey = key;
+  }
+  const networks = reportNetworks(raw);
+  // Vale el prefijo ('10') o el nombre ('madrid'); sin él, Madrid.
+  const asked = req.query.nucleo ?? '10';
+  const network = (networks.find((n) => n.id === asked || slugify(n.name) === asked) ?? networks.find((n) => n.id === '10') ?? networks[0])?.id;
+  if (!network) return reply.code(503).send({ error: 'Aún no hay días suficientes de datos' });
+  if (!reportCache.has(network)) reportCache.set(network, buildReport(raw, network, gtfs));
+  const res = reportCache.get(network);
+  if (!res) return reply.code(404).send({ error: 'Núcleo sin datos' });
+  reply.header('Cache-Control', 'public, max-age=3600');
+  return res;
 });
 
 // Paradas de una red de autobús. Cambian como mucho una vez al día.

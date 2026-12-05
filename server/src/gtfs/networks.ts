@@ -18,7 +18,12 @@ const NETWORKS: Record<string, string> = {
 };
 
 export function networkOf(routeId: string): string {
-  return NETWORKS[routeId.slice(0, 2)] ?? 'Cercanías';
+  return networkName(routeId.slice(0, 2));
+}
+
+/** Nombre del núcleo a partir de su prefijo ('10' -> 'Madrid'). */
+export function networkName(prefix: string): string {
+  return NETWORKS[prefix] ?? 'Cercanías';
 }
 
 /** El número de tren va dentro del trip_id: 1008J19799C1 -> 19799 (siempre 5 cifras). */

@@ -12,6 +12,7 @@ const WEBSITE_ID = process.env.UMAMI_ID ?? '7f703cd1-7662-449f-8100-8c59c01b53c6
 /** Eventos que manda la web (`null` = visita). Cualquier otro se ignora. */
 const EVENTS = new Set([
   'estacion',
+  'puntualidad',
   'seguir-tren',
   'buscar-tren',
   'favorita',

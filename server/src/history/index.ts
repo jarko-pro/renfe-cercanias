@@ -5,6 +5,7 @@ import { localDate } from '../time.js';
 import { createCollector, type TrainRun } from './collector.js';
 import { insertRuns, loadRecentRuns, migrate, purgeOld, type Db } from './db.js';
 import { loadInsights, type Insights } from './insights.js';
+import { loadReport, type RawReport } from './report.js';
 
 const FLUSH_MS = 5 * 60_000;
 
@@ -49,6 +50,7 @@ export function createHistory(
   let lastFetch: number | null = null;
   let lastPurge = '';
   let insights: Insights | null = null;
+  let report: RawReport | null = null;
   let insightsDay = '';
   let insightsTry = 0;
 
@@ -60,10 +62,17 @@ export function createHistory(
       const t0 = Date.now();
       insights = await loadInsights(db, today, now);
       insightsDay = today;
+      // La página de puntualidad: si falla, se queda la de ayer y lo demás sigue igual.
+      try {
+        report = await loadReport(db, today, now);
+      } catch (err) {
+        log.warn(`Error calculando la página de puntualidad: ${(err as Error).message}`);
+      }
       status.insights = { loadedAt: insights.loadedAt, days: insights.days, ...insights.counts() };
       log.info(
         `Estadísticas del histórico en ${((Date.now() - t0) / 1000).toFixed(1)} s: ${insights.days} días, ` +
-          `${status.insights.trains} trenes, ${status.insights.lines} franjas de línea`,
+          `${status.insights.trains} trenes, ${status.insights.lines} franjas de línea` +
+          (report ? `, puntualidad de ${report.networks.size} núcleos` : ''),
       );
     } catch (err) {
       log.warn(`Error calculando estadísticas: ${(err as Error).message}`);
@@ -144,6 +153,8 @@ export function createHistory(
     flush,
     status,
     insights: () => insights,
+    /** Rankings de la página de puntualidad (null hasta que se calculan). */
+    report: () => report,
     /** Retrasos de un viaje de hoy o de ayer (en curso o terminado), para el horario. */
     observed: collector.observed,
     stop: () => clearInterval(timer),

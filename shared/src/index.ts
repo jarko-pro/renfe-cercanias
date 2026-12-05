@@ -269,5 +269,68 @@ export interface TripTimes {
   stops: { stopId: string; name: string; t: number; passed?: Passed }[];
 }
 
+/**
+ * Página de puntualidad de un núcleo, sacada del histórico de los últimos días.
+ * "Retraso" de un tren = el que llevaba al final de su recorrido (el último que dio Renfe).
+ * Puntual = menos de 3 min de retraso.
+ */
+export interface PunctualityReport {
+  /** Prefijo del núcleo ('10' = Madrid). */
+  network: string;
+  networkName: string;
+  /** Núcleos con datos, para el selector. */
+  networks: { id: string; name: string }[];
+  /** Días que cuentan (sin huelgas ni el de hoy) y su rango, YYYY-MM-DD. */
+  days: number;
+  from: string;
+  to: string;
+  /** Líneas de peor a mejor (por % de trenes puntuales). */
+  lines: PunctualityLine[];
+  /** Trenes con más retraso habitual. */
+  slowest: PunctualityTrain[];
+  /** Trenes que más días se cancelan o salen sin ninguna señal de Renfe. */
+  failing: PunctualityTrain[];
+  /** Tramos entre dos estaciones seguidas donde más retraso se acumula. */
+  segments: PunctualitySegment[];
+}
+
+export interface PunctualityLine {
+  line: Line;
+  runs: number;
+  /** Proporción (0-1) de trenes que llegan con menos de 3 min. */
+  punctualShare: number;
+  medianDelaySec: number;
+  /** Proporción (0-1) de trenes cancelados o sin ninguna señal. */
+  failShare: number;
+  /** Por hora de salida del origen (solo las horas con datos suficientes). */
+  hours: { hour: number; runs: number; medianDelaySec: number; punctualShare: number }[];
+}
+
+export interface PunctualityTrain {
+  trainNumber: string;
+  line: Line;
+  /** Salida del origen, en segundos desde el inicio del día de servicio. */
+  depTime: number;
+  from: string;
+  to: string;
+  days: number;
+  /** Días que circuló con datos de Renfe. */
+  ran: number;
+  medianDelaySec: number;
+  punctualDays: number;
+  cancelled: number;
+  noData: number;
+}
+
+export interface PunctualitySegment {
+  from: string;
+  to: string;
+  lines: Line[];
+  /** Pasos medidos (trenes x días). */
+  runs: number;
+  /** Retraso medio que se gana en el tramo. */
+  avgGainSec: number;
+}
+
 export * from './slug';
 export * from './feeds';

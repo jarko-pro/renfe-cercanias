@@ -2,6 +2,7 @@ import type {
   ArrivalsResponse,
   BusArrivalsResponse,
   BusStop,
+  PunctualityReport,
   Stop,
   StopTimetable,
   TrainMatch,
@@ -114,3 +115,7 @@ export const readCachedStops = () => readCache<Stop>(STOPS_KEY);
 export const writeCachedStops = (stops: Stop[]) => writeCache(STOPS_KEY, stops);
 export const readCachedBusStops = () => readCache<BusStop>(BUS_STOPS_KEY);
 export const writeCachedBusStops = (stops: BusStop[]) => writeCache(BUS_STOPS_KEY, stops);
+
+/** Página de puntualidad de un núcleo (prefijo '10' o nombre 'madrid'); sin núcleo, Madrid. */
+export const fetchPunctuality = (network?: string, signal?: AbortSignal) =>
+  get<PunctualityReport>(`/api/puntualidad${network ? `?nucleo=${encodeURIComponent(network)}` : ''}`, signal);

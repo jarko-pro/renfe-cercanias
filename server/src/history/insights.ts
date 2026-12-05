@@ -72,7 +72,7 @@ export interface Insights {
 // Cada estadística se calcula dos veces: por tipo de día y con todos los días juntos (dt = '*'),
 // que es la que se usa mientras un tipo de día no llega al mínimo (los fines de semana solo suman
 // un día por semana; tardarían un mes).
-const BASE = `
+export const BASE = `
   with r as (
     select network, train, line, trip_id, service_date, dep_time, status, stops, delays,
       case
@@ -128,15 +128,19 @@ function minusDays(iso: string, n: number): string {
   return t.toISOString().slice(0, 10);
 }
 
+/** Parámetros de BASE: [desde, días excluidos, festivos, hasta (sin incluir)]. Hoy no cuenta. */
+export function windowParams(today: string): [string, string[], string[], string] {
+  const end = isoOf(today);
+  const fromWindow = minusDays(end, WINDOW_DAYS);
+  return [fromWindow > CLEAN_FROM ? fromWindow : CLEAN_FROM, EXCLUDED_DAYS, HOLIDAYS, end];
+}
+
 /**
  * Calcula las estadísticas con los días completos anteriores a `today` (YYYYMMDD o YYYY-MM-DD).
  * Hoy no cuenta: aún está a medias.
  */
 export async function loadInsights(db: Db, today: string, nowMs = Date.now()): Promise<Insights> {
-  const end = isoOf(today);
-  const fromWindow = minusDays(end, WINDOW_DAYS);
-  const from = fromWindow > CLEAN_FROM ? fromWindow : CLEAN_FROM;
-  const params = [from, EXCLUDED_DAYS, HOLIDAYS, end];
+  const params = windowParams(today);
 
   const [daysRes, relRes, stopRes, lineRes] = await Promise.all([
     db.query<{ days: number }>(Q_DAYS, params),

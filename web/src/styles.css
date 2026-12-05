@@ -1559,3 +1559,230 @@ button.arrival.bus-row.following {
   box-shadow: inset 4px 0 0 #1c1c1e;
   background: var(--surface-2);
 }
+
+/* ---------- Página de puntualidad (/puntualidad/) ---------- */
+.help-steps a {
+  color: var(--brand);
+  font-weight: 600;
+}
+.pp {
+  height: 100%;
+  overflow-y: auto;
+  background: var(--bg);
+}
+.pp-inner {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 18px 16px calc(32px + env(safe-area-inset-bottom));
+}
+.pp-back {
+  display: inline-block;
+  margin-bottom: 10px;
+  color: var(--brand);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.pp h1 {
+  margin: 0 0 12px;
+  font-size: 24px;
+  line-height: 1.2;
+}
+.pp-network {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.pp-network select {
+  padding: 7px 30px 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+}
+.pp-sub,
+.pp-hint,
+.pp-foot,
+.pp-loading,
+.pp-empty {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.pp-sub {
+  margin: 12px 0 0;
+}
+.pp-sub strong {
+  color: var(--text);
+}
+.pp-error {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.pp-section {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.pp-section h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.pp-hint {
+  margin: 4px 0 12px;
+}
+.pp-empty {
+  margin: 0;
+}
+.pp-lines,
+.pp-trains {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pp-line + .pp-line,
+.pp-train + .pp-train {
+  border-top: 1px solid var(--border);
+}
+.pp-line {
+  padding: 10px 0;
+}
+.pp-line-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pp-line-head .line-chip {
+  flex: none;
+  min-width: 52px;
+}
+.pp-bar {
+  flex: 1;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.pp-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--live);
+}
+.pp-bar-fill.d1 {
+  background: var(--d1);
+}
+.pp-bar-fill.d2 {
+  background: var(--d2);
+}
+.pp-bar-fill.d3 {
+  background: var(--d3);
+}
+.pp-bar-fill.d4 {
+  background: var(--danger);
+}
+.pp-share {
+  flex: none;
+  width: 44px;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pp-line-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  margin-top: 5px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.pp-hours {
+  display: flex;
+  gap: 2px;
+  margin-top: 7px;
+}
+.pp-hours-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.pp-hour {
+  flex: 1;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--live);
+}
+.pp-hour.d1 {
+  background: var(--d1);
+}
+.pp-hour.d2 {
+  background: var(--d2);
+}
+.pp-hour.d3 {
+  background: var(--d3);
+}
+.pp-hour.d4 {
+  background: var(--danger);
+}
+.pp-hour.none {
+  background: var(--surface-2);
+}
+.pp-train {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+.pp-train-main {
+  flex: 1;
+  min-width: 0;
+}
+.pp-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.pp-number {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pp-route {
+  display: block;
+  margin-top: 3px;
+  font-size: 14px;
+}
+.pp-train-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  text-align: right;
+}
+.pp-note {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.pp-gain {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pp-foot {
+  margin: 20px 0 0;
+  font-size: 12px;
+}
+.pp-foot a {
+  color: inherit;
+}

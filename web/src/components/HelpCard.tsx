@@ -31,6 +31,9 @@ export function HelpCard({ mode = 'tren' }: { mode?: TransportMode }) {
           Pulsa <span className="help-cal">{CALENDAR}</span> para ver el horario de todo el día. En los trenes que ya
           han pasado, el color dice con cuánto retraso pasaron.
         </li>
+        <li>
+          ¿Qué líneas y trenes van peor? Míralo en la <a href="/puntualidad/">página de puntualidad</a>.
+        </li>
       </ul>
 
       <h2>Qué significa cada cosa</h2>
