@@ -165,7 +165,7 @@ function Report({ report }: { report: PunctualityReport }) {
         <h2>Trenes que más fallan</h2>
         <p className="pp-hint">
           Días que Renfe lo canceló, no dio ninguna señal de él o lo dejó parado en su origen hasta quitarlo (puede
-          que no saliera o que circulara sin datos).
+          que no saliera o que circulara sin datos). No salen los que casi nunca circulan, como los suprimidos por obras.
         </p>
         {report.failing.length ? (
           <ol className="pp-trains">

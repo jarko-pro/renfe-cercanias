@@ -55,9 +55,10 @@ const sane = (x: string) => `${x} between ${SANE_MIN} and ${SANE_MAX}`;
  */
 const LAST_JUMP_MAX_SEC = 20 * 60;
 
-// Los trenes de los que Renfe no ha dado ninguna señal ningún día no cuentan: no es que fallen,
-// es que no publica datos en directo de ellos (el autobús de FEVE en León, la T1 de Cádiz, la RT1
-// de Rodalies...). Los que se cancelan todos los días sí cuentan: siguen en el horario.
+// Los trenes que no han circulado normalmente al menos MIN_DAYS días no cuentan: o Renfe no publica datos
+// en directo de ellos (el autobús de FEVE en León, la T1 de Cádiz, la RT1 de Rodalies...) o están
+// suprimidos aunque sigan en el horario (cancelados casi todos los días, p. ej. por obras). No es que
+// "fallen": señalarlos sería injusto y taparía a los que fallan de verdad.
 
 const WITH_FINAL = `${BASE},
   f00 as (
@@ -67,7 +68,7 @@ const WITH_FINAL = `${BASE},
       ) as t) as last2,
       (select count(*) from unnest(r.delays) as d where ${sane('d')}) as n_ok,
       (select min(d) = max(d) from unnest(r.delays) as d where ${sane('d')}) as flat,
-      count(*) filter (where r.status <> 'no_data') over (partition by r.network, r.train) as seen
+      count(*) filter (where r.status = 'ok') over (partition by r.network, r.train) as ran
     from r
   ),
   f as (
@@ -78,7 +79,7 @@ const WITH_FINAL = `${BASE},
         else last2[1]
       end as fin
     from f00
-    where seen > 0
+    where ran >= ${MIN_DAYS}
   )`;
 
 const Q_RANGE = `${BASE}

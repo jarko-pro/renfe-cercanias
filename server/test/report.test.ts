@@ -58,7 +58,9 @@ beforeAll(async () => {
   runs.push(run('2026-11-17', '19801', { delays: [3600, 3600, 3600] }));
   // 19809: nunca dio señal ningún día (Renfe no publica datos de él): no cuenta en nada.
   DAYS.forEach((d) => runs.push(run(d, '19809', { status: 'no_data', delays: [null, null, null] })));
-  // 19807: con un solo fallo no entra en "los que más fallan" (y con 1 día, en ninguna lista).
+  // 25003: suprimido (cancelado todos los días): no es un tren que "falle", no sale en la lista.
+  DAYS.forEach((d) => runs.push(run(d, '25003', { network: '40', line: 'C3', status: 'cancelled', delays: [null, null, null] })));
+  // 19807: un día y cancelado: ni circuló ni es un fallo habitual, no sale en ninguna lista.
   runs.push(run('2026-11-16', '19807', { status: 'cancelled', delays: [null, null, null] }));
   await insertRuns(db, runs);
   raw = await loadReport(db, '20261130', 1);
@@ -87,11 +89,11 @@ describe('loadReport', () => {
     const lines = raw.networks.get('10')!.lines;
     expect(lines.map((l) => l.line)).toEqual(['C1', 'C5']);
     const c1 = lines[0];
-    // 17 viajes (con el cancelado del 19807); de los 16 medidos, puntuales el 19801 siempre
+    // 16 viajes (el 19807 no circuló ningún día: no cuenta); puntuales el 19801 siempre
     // (último dato 30 s) y el 19799 solo el primer día.
-    expect(c1.runs).toBe(17);
+    expect(c1.runs).toBe(16);
     expect(c1.punctualShare).toBeCloseTo(9 / 16);
-    expect(c1.failShare).toBeCloseTo(1 / 17);
+    expect(c1.failShare).toBe(0);
     const c5 = lines[1];
     expect(c5.failShare).toBeCloseTo(4 / 16);
     expect(c5.punctualShare).toBe(1);
@@ -118,6 +120,12 @@ describe('loadReport', () => {
     const failing = raw.networks.get('10')!.failing;
     expect(failing.map((t) => t.train)).toEqual(['19803']);
     expect(failing[0]).toMatchObject({ days: 8, cancelled: 3, noData: 1 });
+  });
+
+  it('no cuenta los trenes suprimidos (cancelados todos los días) en nada', () => {
+    const valencia = raw.networks.get('40')!;
+    expect(valencia.failing).toEqual([]);
+    expect(valencia.lines[0]).toMatchObject({ line: 'C3', runs: 8, failShare: 0 });
   });
 
   it('da los tramos donde se acumula el retraso (con bastantes pasos)', () => {
