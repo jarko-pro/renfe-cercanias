@@ -1,5 +1,7 @@
 import type { GtfsData } from '../gtfs/types.js';
 import type { TripRealtime } from '../realtime/poller.js';
+import type { VehicleState } from '../realtime/vehicles.js';
+import { leftOrigin } from '../arrivals.js';
 import { addDays, serviceDayBase } from '../time.js';
 import { trainNumber } from '../gtfs/networks.js';
 
@@ -44,7 +46,22 @@ interface Tracked {
   delays: (number | null)[];
   cancelled: boolean;
   lastDelay: number;
+  /** Se le ha visto parado en su origen / ya fuera de él. */
+  atOrigin: boolean;
+  left: boolean;
+  /** Parada más avanzada (índice) para la que Renfe ha dado retraso. */
+  maxStop: number;
+  /** Última lectura en la que salía en algún feed. */
+  seenAt: number;
 }
+
+/**
+ * Nunca salió de su origen. Renfe le va sumando un minuto de retraso por minuto parado y, a
+ * los ~41 min, lo quita del feed: ese "+41 min" no es un retraso, el tren no llegó a circular
+ * (medido el 2026-12-05: 7 de 7 trenes con el retraso subiendo así estaban quietos en su
+ * origen, y desaparecieron en 2400-2460 s). Sus retrasos no se cuentan.
+ */
+const neverLeft = (t: Tracked) => t.atOrigin && !t.left && t.maxStop <= 1;
 
 /** Margen tras la hora prevista de llegada al destino antes de dar el viaje por terminado. */
 const END_MARGIN_MS = 30 * 60_000;
@@ -96,7 +113,7 @@ export function createCollector(startedAt: number) {
   function observe(
     data: GtfsData,
     trips: Map<string, TripRealtime>,
-    vehicles: Map<string, unknown>,
+    vehicles: Map<string, VehicleState>,
     today: string,
     nowMs: number,
   ) {
@@ -110,7 +127,12 @@ export function createCollector(startedAt: number) {
       const key = `${date}|${tripId}`;
       if (done.has(key)) return null;
       let t = tracked.get(key);
-      if (!t) tracked.set(key, (t = { date, stops, delays: stops.map(() => null), cancelled: false, lastDelay: 0 }));
+      if (!t)
+        tracked.set(
+          key,
+          (t = { date, stops, delays: stops.map(() => null), cancelled: false, lastDelay: 0, atOrigin: false, left: false, maxStop: -1, seenAt: nowMs }),
+        );
+      t.seenAt = nowMs;
       return t;
     };
 
@@ -124,11 +146,18 @@ export function createCollector(startedAt: number) {
         if (i >= 0 && d != null) {
           t.delays[i] = d;
           t.lastDelay = d;
+          t.maxStop = Math.max(t.maxStop, i);
         }
       }
     }
-    // Solo con posición (sin retraso): al menos consta que circuló.
-    for (const tripId of vehicles.keys()) touch(tripId);
+    // Con posición (aunque sea sin retraso): al menos consta que circuló, y dónde.
+    for (const [tripId, v] of vehicles) {
+      const t = touch(tripId);
+      // (Antes de 'leftOrigin': si no, una posición fuera del recorrido contaría como "ya salió".)
+      if (!t || !t.stops.includes(v.stopId)) continue;
+      if (leftOrigin(data, tripId, v)) t.left = true;
+      else t.atOrigin = true;
+    }
   }
 
   /** Hora prevista (ms) de salida del origen y de llegada al destino. */
@@ -168,9 +197,12 @@ export function createCollector(startedAt: number) {
       if (sp && nowMs < sp[1] + Math.max(0, t.lastDelay) * 1000 + END_MARGIN_MS) continue;
       tracked.delete(key);
       done.add(key);
-      const status = t.cancelled ? 'cancelled' : 'ok';
-      run(tripId, t.date, status, t);
-      finished.set(key, { stops: t.stops, delays: t.delays, cancelled: t.cancelled, status });
+      // Si no llegó a salir de su origen, cuenta como un viaje sin datos (no circuló).
+      const stuck = !t.cancelled && neverLeft(t);
+      const status = t.cancelled ? 'cancelled' : stuck ? 'no_data' : 'ok';
+      const delays = stuck ? t.stops.map(() => null) : t.delays;
+      run(tripId, t.date, status, { ...t, delays });
+      finished.set(key, { stops: t.stops, delays, cancelled: t.cancelled, status });
     }
 
     // Viajes que Renfe nunca publicó. Solo si los vimos enteros: tras arrancar y sin caídas del feed.
@@ -207,7 +239,13 @@ export function createCollector(startedAt: number) {
   function observed(date: string, tripId: string): Observed | null {
     const key = `${date}|${tripId}`;
     const t = tracked.get(key);
-    if (t) return { stops: t.stops, delays: t.delays, cancelled: t.cancelled, status: 'running' };
+    if (t) {
+      // Renfe ya lo quitó sin que saliera de su origen: su último retraso no vale para las
+      // paradas siguientes (no pasó por ellas).
+      const gone = neverLeft(t) && lastObs != null && lastObs - t.seenAt > OUTAGE_MS;
+      const delays = gone ? t.stops.map(() => null) : t.delays;
+      return { stops: t.stops, delays, cancelled: t.cancelled, status: 'running' };
+    }
     return finished.get(key) ?? null;
   }
 

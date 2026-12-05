@@ -1,6 +1,7 @@
 import pg from 'pg';
 import type { GtfsData } from '../gtfs/types.js';
 import type { RealtimeState } from '../realtime/poller.js';
+import type { VehicleState } from '../realtime/vehicles.js';
 import { localDate } from '../time.js';
 import { createCollector, type TrainRun } from './collector.js';
 import { insertRuns, loadRecentRuns, migrate, purgeOld, type Db } from './db.js';
@@ -79,7 +80,7 @@ export function createHistory(
     }
   }
 
-  function observe(rt: RealtimeState, vehicles: Map<string, unknown>) {
+  function observe(rt: RealtimeState, vehicles: Map<string, VehicleState>) {
     const data = getData();
     if (!data || rt.fetchedAt == null || rt.fetchedAt === lastFetch) return;
     lastFetch = rt.fetchedAt;

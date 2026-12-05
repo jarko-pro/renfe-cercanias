@@ -95,8 +95,8 @@ export function PunctualityPage() {
 
         <p className="pp-foot">
           Calculado a partir de los datos abiertos en tiempo real de Renfe, que esta web guarda cada día. No cuentan
-          los datos imposibles ni los de relleno (Renfe da a veces el mismo +40 min a un tren en todas sus paradas). No
-          es una estadística oficial de Renfe. <a href="/privacidad.html">Privacidad</a>
+          los datos imposibles ni el "+41 min" de los trenes que no salen de su origen (Renfe les suma un minuto de
+          retraso por minuto parado y, a los 41, los quita). No es una estadística oficial de Renfe. <a href="/privacidad.html">Privacidad</a>
         </p>
       </div>
     </div>
@@ -164,7 +164,8 @@ function Report({ report }: { report: PunctualityReport }) {
       <section className="pp-section">
         <h2>Trenes que más fallan</h2>
         <p className="pp-hint">
-          Días que Renfe lo canceló o que no dio ninguna señal de él (puede que no saliera o que circulara sin datos).
+          Días que Renfe lo canceló, no dio ninguna señal de él o lo dejó parado en su origen hasta quitarlo (puede
+          que no saliera o que circulara sin datos).
         </p>
         {report.failing.length ? (
           <ol className="pp-trains">

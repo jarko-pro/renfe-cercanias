@@ -5,6 +5,7 @@ import type { GtfsData, GtfsSource } from '../src/gtfs/types.js';
 import { createCollector, type TrainRun } from '../src/history/collector.js';
 import { insertRuns, loadRecentRuns, migrate, type Db } from '../src/history/db.js';
 import type { TripRealtime } from '../src/realtime/poller.js';
+import type { VehicleState } from '../src/realtime/vehicles.js';
 import { serviceDayBase } from '../src/time.js';
 
 const TODAY = '20261104';
@@ -108,6 +109,54 @@ describe('collector', () => {
     const runs = c.collect(data, TODAY, at(11, 0));
     expect(runs.find((r) => r.train === '19801')).toBeUndefined();
     expect(runs.find((r) => r.train === '19803')!.status).toBe('no_data');
+  });
+});
+
+describe('collector: trenes que no salen de su origen', () => {
+  const parked = (stopId: string): VehicleState => ({ lat: 40, lon: -3, stopId, status: 'stopped', timestamp: null });
+  /** El 19799 debía salir a las 8:00. Lecturas cada 30 s con su retraso y su posición. */
+  function run(c: ReturnType<typeof createCollector>, from: number, to: number, at8: (t: number) => [TripRealtime | null, VehicleState | null]) {
+    for (let t = from; t <= to; t += 30_000) {
+      const [r, v] = at8(t);
+      c.observe(data, new Map(r ? [['1004J19799C1', r]] : []), new Map(v ? [['1004J19799C1', v]] : []), TODAY, t);
+    }
+  }
+  // Parado en S1 desde las 8:00; Renfe suma un minuto por minuto hasta 41 y lo quita a las 8:41.
+  const stuck = (t: number): [TripRealtime | null, VehicleState | null] =>
+    t < at(8, 41) ? [rt([['S2', Math.max(0, Math.round((t - at(8, 0)) / 60_000) * 60)]]), parked('S1')] : [null, null];
+
+  it('no da por bueno su "+41 min": se guarda como viaje sin datos', () => {
+    const c = createCollector(at(7, 0));
+    run(c, at(7, 50), at(10, 0), stuck);
+    const r = c.collect(data, TODAY, at(10, 0)).find((x) => x.train === '19799')!;
+    expect(r).toMatchObject({ status: 'no_data', delays: [null, null, null] });
+    expect(c.observed(TODAY, '1004J19799C1')).toMatchObject({ status: 'no_data', delays: [null, null, null] });
+  });
+
+  it('mientras sigue en el feed se ve su retraso; cuando Renfe lo quita, ya no', () => {
+    const c = createCollector(at(7, 0));
+    run(c, at(7, 50), at(8, 30), stuck);
+    expect(c.observed(TODAY, '1004J19799C1')!.delays[1]).toBe(1800);
+    run(c, at(8, 30), at(8, 50), stuck);
+    expect(c.observed(TODAY, '1004J19799C1')).toMatchObject({ status: 'running', delays: [null, null, null] });
+  });
+
+  it('si sale tarde, cuenta su retraso', () => {
+    const c = createCollector(at(7, 0));
+    run(c, at(7, 50), at(9, 0), (t) =>
+      t < at(8, 25) ? stuck(t) : t < at(8, 35) ? [rt([['S2', 1500]]), parked('S2')] : t < at(8, 46) ? [rt([['S3', 1560]]), null] : [null, null],
+    );
+    const r = c.collect(data, TODAY, at(10, 0)).find((x) => x.train === '19799')!;
+    expect(r).toMatchObject({ status: 'ok', delays: [null, 1500, 1560] });
+  });
+
+  it('si la posición se queda en el origen pero el retraso avanza de parada, también cuenta', () => {
+    const c = createCollector(at(7, 0));
+    run(c, at(7, 50), at(9, 0), (t) =>
+      t < at(8, 25) ? stuck(t) : t < at(8, 46) ? [rt([['S3', 1560]]), parked('S1')] : [null, null],
+    );
+    const r = c.collect(data, TODAY, at(10, 0)).find((x) => x.train === '19799')!;
+    expect(r).toMatchObject({ status: 'ok', delays: [null, 1500, 1560] });
   });
 });
 
