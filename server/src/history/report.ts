@@ -93,6 +93,7 @@ const Q_LINES = `${WITH_FINAL}
     count(*) filter (where status = 'ok' and fin is not null)::int as measured,
     count(*) filter (where status = 'ok' and fin < ${PUNCTUAL_SEC})::int as punctual,
     round(percentile_cont(0.5) within group (order by fin) filter (where status = 'ok'))::int as median,
+    round(percentile_cont(0.9) within group (order by fin) filter (where status = 'ok'))::int as p90,
     count(*) filter (where status <> 'ok')::int as fails
   from f group by network, line
   having count(distinct service_date) >= ${MIN_DAYS}`;
@@ -101,6 +102,7 @@ const Q_HOURS = `${WITH_FINAL}
   select network, line, (dep_time / 3600) % 24 as hour,
     count(*)::int as runs,
     round(percentile_cont(0.5) within group (order by fin))::int as median,
+    round(percentile_cont(0.9) within group (order by fin))::int as p90,
     count(*) filter (where fin < ${PUNCTUAL_SEC})::int as punctual
   from f where status = 'ok' and fin is not null
   group by network, line, (dep_time / 3600) % 24
@@ -114,6 +116,7 @@ const Q_TRAINS = `${WITH_FINAL}
     count(*) filter (where status = 'ok' and fin is not null)::int as measured,
     count(*) filter (where status = 'ok' and fin < ${PUNCTUAL_SEC})::int as punctual,
     round(percentile_cont(0.5) within group (order by fin) filter (where status = 'ok'))::int as median,
+    max(fin) filter (where status = 'ok')::int as worst,
     (array_agg(line order by service_date desc))[1] as line,
     (array_agg(dep_time order by service_date desc))[1] as dep_time,
     (array_agg(stops[1] order by service_date desc))[1] as first_stop,
@@ -146,6 +149,7 @@ interface RawTrain {
   measured: number;
   punctual: number;
   medianDelaySec: number;
+  worstDelaySec: number;
   cancelled: number;
   noData: number;
 }
@@ -153,10 +157,14 @@ interface RawTrain {
 interface RawLine {
   line: string;
   runs: number;
+  measured: number;
+  punctual: number;
+  fails: number;
   punctualShare: number;
   medianDelaySec: number;
+  p90DelaySec: number;
   failShare: number;
-  hours: { hour: number; runs: number; medianDelaySec: number; punctualShare: number }[];
+  hours: { hour: number; runs: number; punctual: number; medianDelaySec: number; p90DelaySec: number; punctualShare: number }[];
 }
 
 interface RawSegment {
@@ -201,9 +209,18 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
     measured: number;
     punctual: number;
     median: number | null;
+    p90: number | null;
     fails: number;
   }>(Q_LINES, params);
-  const hours = await db.query<{ network: string; line: string; hour: number; runs: number; median: number; punctual: number }>(
+  const hours = await db.query<{
+    network: string;
+    line: string;
+    hour: number;
+    runs: number;
+    median: number;
+    p90: number;
+    punctual: number;
+  }>(
     Q_HOURS,
     params,
   );
@@ -216,6 +233,7 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
     measured: number;
     punctual: number;
     median: number | null;
+    worst: number | null;
     line: string;
     dep_time: number;
     first_stop: string;
@@ -237,7 +255,14 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
   for (const h of hours.rows) {
     const k = `${h.network}|${h.line}`;
     const list = hoursOf.get(k) ?? [];
-    list.push({ hour: Number(h.hour), runs: h.runs, medianDelaySec: h.median, punctualShare: h.punctual / h.runs });
+    list.push({
+      hour: Number(h.hour),
+      runs: h.runs,
+      punctual: h.punctual,
+      medianDelaySec: h.median,
+      p90DelaySec: h.p90,
+      punctualShare: h.punctual / h.runs,
+    });
     hoursOf.set(k, list);
   }
   for (const l of lines.rows) {
@@ -245,8 +270,12 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
     net(l.network).lines.push({
       line: l.line,
       runs: l.runs,
+      measured: l.measured,
+      punctual: l.punctual,
+      fails: l.fails,
       punctualShare: l.punctual / l.measured,
       medianDelaySec: l.median ?? 0,
+      p90DelaySec: l.p90 ?? 0,
       failShare: l.fails / l.runs,
       hours: (hoursOf.get(`${l.network}|${l.line}`) ?? []).sort((a, b) => a.hour - b.hour),
     });
@@ -266,6 +295,7 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
       measured: t.measured,
       punctual: t.punctual,
       medianDelaySec: t.median ?? 0,
+      worstDelaySec: t.worst ?? 0,
       cancelled: t.cancelled,
       noData: t.no_data,
     });
@@ -336,6 +366,7 @@ export function buildReport(raw: RawReport, network: string, data: GtfsData): Pu
     days: t.days,
     ran: t.measured,
     medianDelaySec: t.medianDelaySec,
+    worstDelaySec: t.worstDelaySec,
     punctualDays: t.punctual,
     cancelled: t.cancelled,
     noData: t.noData,

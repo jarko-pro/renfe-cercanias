@@ -99,7 +99,10 @@ describe('loadReport', () => {
     expect(c5.punctualShare).toBe(1);
     // Por hora de salida, solo con bastantes viajes medidos.
     expect(c5.hours.map((h) => h.hour)).toEqual([18]); // a las 8 solo 4 viajes medidos
-    expect(c1.hours).toEqual([{ hour: 8, runs: 16, medianDelaySec: 45, punctualShare: 9 / 16 }]);
+    expect(c1.hours).toMatchObject([{ hour: 8, runs: 16, punctual: 9, medianDelaySec: 45, punctualShare: 9 / 16 }]);
+    expect(c1.hours[0].p90DelaySec).toBeGreaterThanOrEqual(45);
+    expect(c1).toMatchObject({ measured: 16, punctual: 9 });
+    expect(c1.p90DelaySec).toBeGreaterThanOrEqual(c1.medianDelaySec);
   });
 
   it('da los trenes que más tardan, con su recorrido', () => {

@@ -298,14 +298,23 @@ export interface PunctualityLine {
   line: Line;
   /** Nombre del núcleo (solo en el ranking de todos los núcleos). */
   network?: string;
+  /** Viajes programados (trenes x días). */
   runs: number;
-  /** Proporción (0-1) de trenes que llegan con menos de 3 min. */
+  /** Viajes con retraso final conocido (sobre los que se calcula la puntualidad). */
+  measured: number;
+  /** De los medidos, los que llegaron con menos de 3 min. */
+  punctual: number;
+  /** Viajes cancelados o sin ninguna señal. */
+  fails: number;
+  /** Proporción (0-1) de trenes que llegan con menos de 3 min (punctual / measured). */
   punctualShare: number;
   medianDelaySec: number;
+  /** 9 de cada 10 trenes llegan con este retraso o menos. */
+  p90DelaySec: number;
   /** Proporción (0-1) de trenes cancelados o sin ninguna señal. */
   failShare: number;
   /** Por hora de salida del origen (solo las horas con datos suficientes). */
-  hours: { hour: number; runs: number; medianDelaySec: number; punctualShare: number }[];
+  hours: { hour: number; runs: number; punctual: number; medianDelaySec: number; p90DelaySec: number; punctualShare: number }[];
 }
 
 export interface PunctualityTrain {
@@ -321,6 +330,8 @@ export interface PunctualityTrain {
   /** Días que circuló con datos de Renfe. */
   ran: number;
   medianDelaySec: number;
+  /** El mayor retraso con que llegó en esos días. */
+  worstDelaySec: number;
   punctualDays: number;
   cancelled: number;
   noData: number;

@@ -1811,3 +1811,81 @@ button.arrival.bus-row.following {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Tooltips (Tip.tsx): al pasar el ratón o al tocar. */
+.tip-target {
+  cursor: help;
+}
+.tip-target:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.tip-text {
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+.tip {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: left;
+  pointer-events: none;
+}
+.tip strong {
+  display: block;
+  margin-bottom: 2px;
+}
+.tip p,
+.tip ul {
+  margin: 4px 0 0;
+}
+.tip ul {
+  padding-left: 18px;
+}
+.pp-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  vertical-align: 2px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-style: italic;
+  font-weight: 700;
+  font-family: Georgia, serif;
+}
+.pp-hours .pp-hour:hover {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.pp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.pp-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pp-legend .pp-hour {
+  flex: none;
+  width: 12px;
+}
