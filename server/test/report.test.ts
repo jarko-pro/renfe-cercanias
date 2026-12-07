@@ -44,7 +44,9 @@ beforeAll(async () => {
     // 19805 (C5): más tarde, a las 18 h, 1 min.
     runs.push(run(d, '19805', { line: 'C5', dep_time: 18 * 3600, stops: ['S4', 'S5'], delays: [0, 60] }));
     // Otro núcleo.
-    runs.push(run(d, '25001', { network: '40', line: 'C3', delays: [0, 0, 0] }));
+    runs.push(run(d, '25001', { network: '40', line: 'C3', delays: [0, 0, -60] })); // llega 1 min antes
+    // 25009 (C5 de Valencia): todo a 0 siempre: Renfe no publica su retraso real, no sale.
+    runs.push(run(d, '25009', { network: '40', line: 'C5', delays: [0, 0, 0] }));
     // Murcia/Alicante: datos de relleno y valores imposibles.
     const c2 = { network: '41', line: 'C2' };
     // 84900: siempre +40 min, en una sola parada o en todas: relleno, no cuenta como medido.
@@ -73,6 +75,10 @@ describe('loadReport', () => {
     expect(raw.from).toBe('2026-11-16');
     expect(raw.to).toBe('2026-11-26');
     expect([...raw.networks.keys()].sort()).toEqual(['10', '40', '41']);
+  });
+
+  it('no enseña las líneas con el retraso siempre a 0 (sin datos reales)', () => {
+    expect(raw.networks.get('40')!.lines.map((l) => l.line)).toEqual(['C3']);
   });
 
   it('no cuenta los datos de relleno ni los imposibles', () => {

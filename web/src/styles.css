@@ -1619,6 +1619,18 @@ button.arrival.bus-row.following {
 .pp-sub strong {
   color: var(--text);
 }
+.pp-why {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.pp-why strong {
+  color: var(--text);
+}
 .pp-error {
   padding: 10px 14px;
   border-radius: var(--radius);

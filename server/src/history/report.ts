@@ -94,6 +94,7 @@ const Q_LINES = `${WITH_FINAL}
     count(*)::int as runs,
     count(*) filter (where status = 'ok' and fin is not null)::int as measured,
     count(*) filter (where status = 'ok' and fin < ${PUNCTUAL_SEC})::int as punctual,
+    count(*) filter (where status = 'ok' and fin <> 0)::int as moving,
     round(percentile_cont(0.5) within group (order by fin) filter (where status = 'ok'))::int as median,
     round(percentile_cont(0.9) within group (order by fin) filter (where status = 'ok'))::int as p90,
     count(*) filter (where status <> 'ok')::int as fails
@@ -234,6 +235,7 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
     punctual: number;
     median: number | null;
     p90: number | null;
+    moving: number;
     fails: number;
   }>(Q_LINES, params);
   const hours = await db.query<{
@@ -308,7 +310,9 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
     recentOf.set(k, list);
   }
   for (const l of lines.rows) {
-    if (!l.measured) continue;
+    // Una línea cuyo retraso es siempre 0 no es puntual: Renfe no publica su retraso real (la C5 de
+    // Valencia, 205 viajes con todo a 0 en noviembre de 2026).
+    if (!l.measured || !l.moving) continue;
     net(l.network).lines.push({
       line: l.line,
       runs: l.runs,

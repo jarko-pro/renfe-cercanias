@@ -143,6 +143,12 @@ export function PunctualityPage() {
               </Tip>{' '}
               Pasa el ratón o toca cualquier dato para ver de dónde sale.
             </p>
+            <p className="pp-why">
+              <strong>¿Por qué salen números tan bajos?</strong> Se mide cada tren al llegar a su destino final, con el
+              retraso que publica la propia Renfe, y basta con llegar 3 min tarde para no ser puntual. Los trenes
+              cancelados no cuentan en el %. Las cifras oficiales pueden calcularse de otra manera, así que no se
+              pueden comparar directamente.
+            </p>
           </>
         )}
 
