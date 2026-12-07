@@ -17,6 +17,8 @@ import { BASE, MIN_DAYS, PUNCTUAL_SEC, windowParams } from './insights.js';
 export const TOP = 10;
 /** Id del ranking con todos los núcleos juntos. */
 export const ALL = 'todos';
+/** Últimos viajes de cada línea que se enseñan, uno a uno. */
+export const RECENT = 20;
 /** Una hora de una línea se enseña con al menos estos viajes medidos. */
 const MIN_HOUR_RUNS = 8;
 /** Un tramo necesita al menos estos pasos medidos para que su media sea fiable. */
@@ -108,6 +110,17 @@ const Q_HOURS = `${WITH_FINAL}
   group by network, line, (dep_time / 3600) % 24
   having count(*) >= ${MIN_HOUR_RUNS} and count(distinct service_date) >= ${MIN_DAYS}`;
 
+const Q_RECENT = `${WITH_FINAL},
+  k as (
+    select network, line, train, service_date, dep_time, status, fin,
+      stops[1] as a, stops[array_length(stops, 1)] as b,
+      row_number() over (partition by network, line order by service_date desc, dep_time desc, train desc) as rn
+    from f
+  )
+  select network, line, train, to_char(service_date, 'YYYY-MM-DD') as date, dep_time, status, fin, a, b
+  from k where rn <= ${RECENT}
+  order by network, line, service_date, dep_time, train`;
+
 const Q_TRAINS = `${WITH_FINAL}
   select network, train,
     count(*)::int as days,
@@ -165,6 +178,17 @@ interface RawLine {
   p90DelaySec: number;
   failShare: number;
   hours: { hour: number; runs: number; punctual: number; medianDelaySec: number; p90DelaySec: number; punctualShare: number }[];
+  recent: RawRecent[];
+}
+
+interface RawRecent {
+  train: string;
+  date: string;
+  depTime: number;
+  status: 'ok' | 'cancelled' | 'no_data';
+  delaySec: number | null;
+  a: string;
+  b: string;
 }
 
 interface RawSegment {
@@ -224,6 +248,17 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
     Q_HOURS,
     params,
   );
+  const recent = await db.query<{
+    network: string;
+    line: string;
+    train: string;
+    date: string;
+    dep_time: number;
+    status: RawRecent['status'];
+    fin: number | null;
+    a: string;
+    b: string;
+  }>(Q_RECENT, params);
   const trains = await db.query<{
     network: string;
     train: string;
@@ -265,6 +300,13 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
     });
     hoursOf.set(k, list);
   }
+  const recentOf = new Map<string, RawRecent[]>();
+  for (const v of recent.rows) {
+    const k = `${v.network}|${v.line}`;
+    const list = recentOf.get(k) ?? [];
+    list.push({ train: v.train, date: v.date, depTime: v.dep_time, status: v.status, delaySec: v.fin, a: v.a, b: v.b });
+    recentOf.set(k, list);
+  }
   for (const l of lines.rows) {
     if (!l.measured) continue;
     net(l.network).lines.push({
@@ -278,6 +320,7 @@ export async function loadReport(db: Db, today: string, nowMs = Date.now()): Pro
       p90DelaySec: l.p90 ?? 0,
       failShare: l.fails / l.runs,
       hours: (hoursOf.get(`${l.network}|${l.line}`) ?? []).sort((a, b) => a.hour - b.hour),
+      recent: recentOf.get(`${l.network}|${l.line}`) ?? [],
     });
   }
   for (const n of networks.values()) n.lines.sort(byLineRank);
@@ -389,7 +432,12 @@ export function buildReport(raw: RawReport, network: string, data: GtfsData): Pu
       (n) => n.lines,
       byLineRank,
       (l) => !all || l.runs >= MIN_ALL_LINE_RUNS,
-    ).map(({ id, item: { line, ...rest } }) => ({ line: lineOf(id, line), ...tag(id), ...rest })),
+    ).map(({ id, item: { line, recent, ...rest } }) => ({
+      line: lineOf(id, line),
+      ...tag(id),
+      ...rest,
+      recent: recent.map(({ a, b, ...v }) => ({ ...v, from: stopName(a), to: stopName(b) })),
+    })),
     slowest: merge((n) => n.slowest, bySlowest)
       .slice(0, TOP)
       .map(({ id, item }) => train(id, item)),

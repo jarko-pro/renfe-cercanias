@@ -315,6 +315,22 @@ export interface PunctualityLine {
   failShare: number;
   /** Por hora de salida del origen (solo las horas con datos suficientes). */
   hours: { hour: number; runs: number; punctual: number; medianDelaySec: number; p90DelaySec: number; punctualShare: number }[];
+  /** Últimos viajes de la línea, del más antiguo al más reciente. */
+  recent: PunctualityRun[];
+}
+
+/** Un viaje concreto: un tren un día. */
+export interface PunctualityRun {
+  train: string;
+  /** Día de servicio, YYYY-MM-DD. */
+  date: string;
+  /** Salida del origen, en segundos desde el inicio del día de servicio. */
+  depTime: number;
+  status: 'ok' | 'cancelled' | 'no_data';
+  /** Retraso al llegar a su destino; null si no circuló o sus datos no valen. */
+  delaySec: number | null;
+  from: string;
+  to: string;
 }
 
 export interface PunctualityTrain {

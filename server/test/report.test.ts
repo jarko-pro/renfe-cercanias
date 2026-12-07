@@ -103,6 +103,11 @@ describe('loadReport', () => {
     expect(c1.hours[0].p90DelaySec).toBeGreaterThanOrEqual(45);
     expect(c1).toMatchObject({ measured: 16, punctual: 9 });
     expect(c1.p90DelaySec).toBeGreaterThanOrEqual(c1.medianDelaySec);
+    // Últimos viajes, del más antiguo al más reciente.
+    expect(c1.recent.length).toBe(16);
+    expect(c1.recent.at(-1)).toMatchObject({ date: '2026-11-26', status: 'ok' });
+    expect(c1.recent[0].date).toBe('2026-11-16');
+    expect(c5.recent.filter((v) => v.status !== "ok").length).toBe(4);
   });
 
   it('da los trenes que más tardan, con su recorrido', () => {

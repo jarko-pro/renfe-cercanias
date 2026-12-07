@@ -1,4 +1,4 @@
-import { slugify, type PunctualityLine, type PunctualityReport, type PunctualityTrain } from '@renfe/shared';
+import { slugify, type PunctualityLine, type PunctualityReport, type PunctualityRun, type PunctualityTrain } from '@renfe/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, fetchPunctuality, isAbort } from '../lib/api';
 import { track } from '../lib/analytics';
@@ -16,6 +16,8 @@ const pct = (share: number) => `${Math.round(share * 100)} %`;
 const num = (n: number) => n.toLocaleString('es-ES');
 const dayFmt = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const formatDay = (iso: string) => dayFmt.format(new Date(`${iso}T12:00:00Z`));
+const weekdayFmt = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const formatWeekday = (iso: string) => weekdayFmt.format(new Date(`${iso}T12:00:00Z`));
 /** Segundos desde el inicio del día de servicio -> "08:15". */
 const clock = (sec: number) => {
   const m = Math.floor(sec / 60) % (24 * 60);
@@ -28,15 +30,21 @@ const atMost = (sec: number) =>
   minutes(sec) ? `con ${minutes(sec)} min de retraso o menos` : 'en hora (menos de 1 min de retraso)';
 const days = (n: number) => `${num(n)} ${n === 1 ? 'día' : 'días'}`;
 
-/** Leyenda de colores de la tira de horas (mismos cortes que `delayClass`). */
+/** Leyenda de colores de los últimos viajes (mismos cortes que `delayClass`). */
 const LEGEND = [
   ['d0', 'en hora'],
   ['d1', '1-2 min'],
   ['d2', '3-5 min'],
   ['d3', '6-10 min'],
   ['d4', 'más de 10'],
-  ['none', 'sin datos'],
+  ['fail', 'cancelado o sin señal'],
 ] as const;
+/** Cuántos viajes se ven en la tira de cada línea (el servidor manda como mucho estos). */
+const RECENT = 20;
+
+/** Clase de color de un viaje. */
+const runClass = (v: PunctualityRun) =>
+  v.status !== 'ok' ? 'fail' : v.delaySec == null ? 'none' : delayClass(minutes(v.delaySec));
 
 /** Núcleo de la URL (?nucleo=madrid); sin él, todos. */
 const initialNetwork = () => new URLSearchParams(location.search).get('nucleo') ?? ALL;
@@ -168,11 +176,7 @@ function Report({ report }: { report: PunctualityReport }) {
   const all = report.network === ALL;
   const [showAll, setShowAll] = useState(false);
   const lines = all && !showAll ? report.lines.slice(0, ALL_LINES_SHOWN) : report.lines;
-  // Todas las líneas comparten la misma tira de horas, para poder compararlas en vertical.
-  const hours = report.lines.flatMap((l) => l.hours.map((h) => h.hour));
-  const first = Math.min(...hours);
-  const last = Math.max(...hours);
-  const range = hours.length ? Array.from({ length: last - first + 1 }, (_, i) => first + i) : [];
+  const withRecent = report.lines.some((l) => l.recent?.length);
 
   return (
     <>
@@ -196,22 +200,22 @@ function Report({ report }: { report: PunctualityReport }) {
         </Heading>
         <p className="pp-hint">
           De peor a mejor{all ? ', las de todos los núcleos juntas' : ''}. La barra es el % de trenes puntuales. Debajo,
-          una tira con las horas del día{range.length ? ` (de ${first} a ${last + 1} h)` : ''}: cada cuadradito son los
-          trenes que salen de su origen a esa hora, con el color de su retraso habitual.
+          sus últimos {RECENT} viajes: cada cuadradito es un tren, del más antiguo (izquierda) al más reciente
+          (derecha), con el color del retraso con que llegó.
         </p>
         <ul className="pp-lines">
           {lines.map((l) => (
-            <LineRow key={`${l.network ?? ''}|${l.line.name}`} line={l} range={range} />
+            <LineRow key={`${l.network ?? ''}|${l.line.name}`} line={l} />
           ))}
         </ul>
-        {range.length > 0 && (
+        {withRecent && (
           <>
             <div className="pp-hours-axis" aria-hidden="true">
-              <span>{first} h</span>
-              <span>{last + 1} h</span>
+              <span>más antiguo</span>
+              <span>último viaje →</span>
             </div>
             <div className="pp-legend">
-              <span>Retraso habitual a esa hora:</span>
+              <span>Retraso al llegar:</span>
               {LEGEND.map(([cls, label]) => (
                 <span key={cls} className="pp-legend-item">
                   <span className={`pp-hour ${cls}`} />
@@ -415,8 +419,32 @@ function HourTip({ line, hour: h }: { line: string; hour: PunctualityLine['hours
   );
 }
 
-function LineRow({ line: l, range }: { line: PunctualityLine; range: number[] }) {
-  const byHour = new Map(l.hours.map((h) => [h.hour, h]));
+/** Tooltip de un viaje concreto. */
+function RunTip({ line, run: v }: { line: string; run: PunctualityRun }) {
+  return (
+    <>
+      <strong>
+        {line} · tren {v.train}
+      </strong>
+      <p>
+        {formatWeekday(v.date)}, sale de {v.from} a las {clock(v.depTime)} hacia {v.to}.
+      </p>
+      <p>
+        {v.status === 'cancelled'
+          ? 'Renfe lo canceló.'
+          : v.status === 'no_data'
+            ? 'Renfe no dio ninguna señal de él: puede que no saliera o que circulara sin datos.'
+            : v.delaySec == null
+              ? 'Sus datos de retraso eran imposibles y no cuentan.'
+              : minutes(v.delaySec)
+                ? `Llegó con ${minutes(v.delaySec)} min de retraso${v.delaySec < 180 ? ' (puntual)' : ''}.`
+                : 'Llegó en hora.'}
+      </p>
+    </>
+  );
+}
+
+function LineRow({ line: l }: { line: PunctualityLine }) {
   const worst = l.hours.reduce<PunctualityLine['hours'][number] | null>(
     (w, h) => (!w || h.medianDelaySec > w.medianDelaySec ? h : w),
     null,
@@ -507,32 +535,15 @@ function LineRow({ line: l, range }: { line: PunctualityLine; range: number[] })
           </Tip>
         )}
       </div>
-      {range.length > 0 && (
-        <div className="pp-hours" role="img" aria-label={`Retraso habitual de la ${name} por hora de salida`}>
-          {range.map((hour) => {
-            const h = byHour.get(hour);
-            return (
-              <Tip
-                key={hour}
-                className={`pp-hour${h ? ` ${delayClass(minutes(h.medianDelaySec))}` : ' none'}`}
-                tip={
-                  h ? (
-                    <HourTip line={name} hour={h} />
-                  ) : (
-                    <>
-                      <strong>
-                        {name}: de {hour} a {hour + 1} h
-                      </strong>
-                      <p>
-                        Sin datos suficientes: o no salen trenes a esa hora, o no llegan a 8 trenes medidos en 4 días
-                        distintos.
-                      </p>
-                    </>
-                  )
-                }
-              />
-            );
-          })}
+      {(l.recent?.length ?? 0) > 0 && (
+        <div className="pp-hours" role="img" aria-label={`Retraso de los últimos ${l.recent.length} viajes de la ${name}`}>
+          {/* Huecos a la izquierda si hay menos viajes, para que el último quede siempre a la derecha. */}
+          {Array.from({ length: RECENT - l.recent.length }, (_, i) => (
+            <span key={`e${i}`} className="pp-hour empty" />
+          ))}
+          {l.recent.map((v) => (
+            <Tip key={`${v.date}|${v.train}`} className={`pp-hour ${runClass(v)}`} tip={<RunTip line={name} run={v} />} />
+          ))}
         </div>
       )}
     </li>
