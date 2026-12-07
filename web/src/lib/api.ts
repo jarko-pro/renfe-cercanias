@@ -31,7 +31,7 @@ export class ApiError extends Error {
 
 export const isAbort = (e: unknown) => (e as Error)?.name === 'AbortError';
 
-async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function get<T>(path: string, signal?: AbortSignal, cache?: RequestCache): Promise<T> {
   const ctrl = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -42,7 +42,7 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   signal?.addEventListener('abort', onAbort);
 
   try {
-    const res = await fetch(`${BASE}${path}`, { signal: ctrl.signal });
+    const res = await fetch(`${BASE}${path}`, { signal: ctrl.signal, cache });
     if (!res.ok) {
       const body = await res.json().catch(() => null);
       throw new ApiError(body?.error ?? `Error ${res.status}`, res.status >= 502 && res.status <= 504);
@@ -118,4 +118,6 @@ export const writeCachedBusStops = (stops: BusStop[]) => writeCache(BUS_STOPS_KE
 
 /** Página de puntualidad de un núcleo (prefijo '10' o nombre 'madrid'); sin núcleo, Madrid. */
 export const fetchPunctuality = (network?: string, signal?: AbortSignal) =>
-  get<PunctualityReport>(`/api/puntualidad${network ? `?nucleo=${encodeURIComponent(network)}` : ''}`, signal);
+  // Siempre se pregunta al servidor (con la copia guardada, responde "sin cambios" sin mandar nada): así
+  // nunca se queda una versión vieja guardada en el navegador tras un despliegue.
+  get<PunctualityReport>(`/api/puntualidad${network ? `?nucleo=${encodeURIComponent(network)}` : ''}`, signal, 'no-cache');

@@ -318,7 +318,10 @@ app.get<{ Querystring: { nucleo?: string } }>('/api/puntualidad', async (req, re
   if (!reportCache.has(network)) reportCache.set(network, buildReport(raw, network, gtfs));
   const res = reportCache.get(network);
   if (!res) return reply.code(404).send({ error: 'Núcleo sin datos' });
-  reply.header('Cache-Control', 'public, max-age=3600');
+  // El navegador guarda la copia pero pregunta siempre si ha cambiado (cambia una vez al día o al desplegar).
+  const etag = `"${network}-${key.replace('|', '-')}"`;
+  reply.header('Cache-Control', 'no-cache').header('ETag', etag);
+  if (req.headers['if-none-match'] === etag) return reply.code(304).send();
   return res;
 });
 
